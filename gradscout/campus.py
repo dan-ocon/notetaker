@@ -165,7 +165,7 @@ create index if not exists page_uni on page(uni);
 
 class Store:
     def __init__(self, path):
-        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db = sqlite3.connect(path, check_same_thread=False, timeout=60)
         self.db.executescript(SCHEMA)
         self.lock = threading.Lock()
 
@@ -381,7 +381,7 @@ LIKELY = re.compile(r"universi|state|polytechnic|politecnic|institut|A&M|environ
 
 
 def run(path="campus.db", minutes=60, countries=None, pages=30, workers=40, client=None, every=21, today=None,
-        limit=None, progress=print):
+        limit=None, part=(1, 1), progress=print):
     """Scan universities not checked in the last `every` days, never-checked ones first."""
     today = today or date.today()
     store = Store(path)
@@ -397,7 +397,7 @@ def run(path="campus.db", minutes=60, countries=None, pages=30, workers=40, clie
         position[u] = rank[u[0]]
     sizes = dict(rank)
     due.sort(key=lambda u: (done.get(u[2], ""), position[u] / sizes[u[0]]))
-    due = due[:limit]
+    due = due[:limit][part[0] - 1:: part[1]]
     end, total, offers, finished = time.monotonic() + minutes * 60, len(due), 0, 0
 
     def work(uni):
@@ -433,6 +433,7 @@ def main(argv=None):
     p.add_argument("--country", action="append", help="two-letter code, repeatable; or ENGLISH or SPANISH")
     p.add_argument("--pages", type=int, default=30, help="most pages to read per university (default 30)")
     p.add_argument("--workers", type=int, default=40)
+    p.add_argument("--part", default="1/1", metavar="N/M", help="take share N of M, to run M scans side by side")
     p.add_argument("--every", type=int, default=21, help="rescan a site after this many days (default 21)")
     p.add_argument("--db", default="campus.db")
     p.add_argument("--reread", action="store_true", help="judge saved pages again without visiting any site")
@@ -445,7 +446,10 @@ def main(argv=None):
     unknown = countries - set(ENGLISH + SPANISH)
     if unknown:
         p.error(f"no universities listed for {', '.join(sorted(unknown))}")
-    run(a.db, a.minutes, countries, a.pages, a.workers, every=a.every)
+    share = tuple(int(x) for x in a.part.split("/"))
+    if len(share) != 2 or not 1 <= share[0] <= share[1]:
+        p.error("--part must look like 1/4")
+    run(a.db, a.minutes, countries, a.pages, a.workers, every=a.every, part=share)
     return 0
 
 

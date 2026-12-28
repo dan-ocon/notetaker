@@ -22,7 +22,11 @@ faculty and lab pages (including lab sites hosted elsewhere), and keeps pages th
 past years, filled positions and closed calls are dropped.
 
 It stores progress in `campus.db`, spreads work across countries, and rescans a site after 21 days. Useful options:
-`--country ES --country MX` (or `ENGLISH`, `SPANISH`), `--pages` for depth, `--workers` for speed.
+`--country ES --country MX` (or `ENGLISH`, `SPANISH`), `--pages` for depth, and `--part 1/4` to `--part 4/4` to run four
+scans side by side. `--reread` judges the saved pages again without visiting any site.
+
+Many universities refuse automated visits. The program does not work around that; the report lists each one with a
+web search limited to its site.
 
 The list is `gradscout/data/universities.csv`. The US part comes from the federal IPEDS 2024 data; the rest is a
 community list (npm package `universities`, MIT licence) and has some outdated addresses. Seminaries, community
@@ -42,6 +46,12 @@ read the ones you join.
   on the topic. These people have **not** said they are recruiting.
 - **Source coverage.** Every run shows which sources worked, failed or refused automated access.
 - **Search these yourself.** Links for sites it does not search automatically, such as LinkedIn and X.
+
+## LinkedIn
+
+LinkedIn requires a login and prohibits scraping, so the program never visits it. With `BRAVE_API_KEY` set, it searches
+public posts through a web index, including ones where people share a colleague's opening. The report also links to
+LinkedIn searches, newest first, to open in your own account.
 
 ## Optional keys (environment variables)
 
