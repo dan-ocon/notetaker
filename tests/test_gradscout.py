@@ -39,6 +39,7 @@ def test_openings_not_advice(title, body, ok):
 def test_degrees():
     assert text.degrees("PhD position", "Master's degree required") == {"PhD"}
     assert text.degrees("M.S. and Ph.D. assistantships") == {"PhD", "MS"}
+    assert text.degrees("recruiting PhD or Msc students") == {"PhD", "MS"}
     assert text.degrees("Graduate student opportunities") == {"PhD", "MS"}
     assert text.degrees("Several systems and forms") == set()
     assert text.other_job("Postdoctoral researcher") and not text.other_job("PhD or postdoc in optics")
@@ -107,9 +108,34 @@ def test_leads():
     nsf = {"response": {"award": [{"id": "1", "title": "Soil", "pdPIName": "Lee", "awardeeName": "U"}]}}
     it, = collect.nsf(Fake(data=nsf), {"name": "NSF", "url": "u"}, "soil")
     assert it.kind == "lead" and it.title == "Lee: Soil"
-    g = {"x": {"results": [{"projectComposition": {"project": {"title": "Soil", "grantReference": "NE/1"}}}]}}
-    it, = collect.gtr(Fake(data=g), {"name": "G", "url": "u"}, "soil")
-    assert it.url.endswith("NE%2F1")
+    g = {"awardList": [{"awardListItem": {"projectTitle": "Soil", "uiPath": "/p/1", "leadOrgName": "U", "startDate": "2026-10-01T00:00:00Z"}},
+                       {"awardListItem": {"projectTitle": "Taken", "uiPath": "/p/2", "grantCategory": "Studentship"}}]}
+    it = list(collect.gtr(Fake(data=g), {"name": "G", "url": "u"}, "soil"))[0]
+    assert it.url.endswith("/p/1") and it.posted == "2026-10-01"
+
+
+def test_deadline_without_year():
+    assert text.deadline("Closes 12 Jan Save", TODAY) == date(2027, 1, 12)
+    assert text.deadline("Closes 20 Dec", TODAY) == date(2026, 12, 20)
+    assert text.deadline("Closes 24 Feb 2028", TODAY) == date(2028, 2, 24)
+
+
+def test_old_undated_and_filled_posts_are_dropped():
+    def ok(**kw):
+        src = {"needs_date": kw.pop("needs_date", False)}
+        return engine.assess(Item("PhD position in soil carbon", "u", "s", **kw), src, ["soil carbon"],
+                             {"PhD"}, TODAY, 40, 270)
+    assert ok(posted="2026-12-01") and ok()
+    assert not ok(posted="2010-03-25") and not ok(needs_date=True)
+    assert not ok(text="This position has been filled")
+    assert not ok(posted="2026-08-19", text="Apply by 18 Sep")  # year comes from the post
+
+
+def test_roundup_is_split():
+    tg = ('<div class="tgme_widget_message"><div class="tgme_widget_message_text">New 1. PhD Position in Law '
+          '2. Postdoc in Soil 3. PhD Position in Soil</div><a class="tgme_widget_message_date" href="https://t.me/x/1"></a></div>')
+    items = list(collect.telegram(Fake(tg), {"name": "x", "url": "https://t.me/s/x"}, ""))
+    assert [i.title for i in items] == ["PhD Position in Law", "Postdoc in Soil", "PhD Position in Soil"]
 
 
 def test_missing_keys_are_reported(monkeypatch):

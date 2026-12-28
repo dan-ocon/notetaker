@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .collect import fill
 
+CLOSE = 60  # every word of an interest appears somewhere in the listing
 CSS = """:root{color-scheme:light dark;--fg:#1c2523;--bg:#fafbfa;--mute:#5b6965;--line:#d5dcd9;--acc:#0b6352}
 @media(prefers-color-scheme:dark){:root{--fg:#e5ebe9;--bg:#151a19;--mute:#9caaa6;--line:#333d3a;--acc:#6fcdb8}}
 body{font:16px/1.5 system-ui,sans-serif;color:var(--fg);background:var(--bg);max-width:60rem;margin:auto;padding:2rem 1rem}
@@ -35,10 +36,17 @@ def _card(i):
             f'<p>{e(i.text[:320])}</p>{warn}</article>')
 
 
+def _self_search(row):
+    if row["status"] in ("ok", "partial", "needs key") or not row.get("link", "").startswith("http"):
+        return ""
+    return f' <a href="{escape(row["link"])}" rel="noopener noreferrer">open it yourself</a>'
+
+
 def write(outdir, interests, items, coverage, manual, today):
     out = Path(outdir)
     out.mkdir(parents=True, exist_ok=True)
     openings = [i for i in items if i.kind == "opening"]
+    close = [i for i in openings if i.score >= CLOSE]
     leads = [i for i in items if i.kind == "lead"]
     links = [(m["name"], fill(m["url"], q), q if "{q}" in m["url"] else "")
              for m in manual for q in (interests if "{q}" in m["url"] else interests[:1])]
@@ -49,13 +57,15 @@ def write(outdir, interests, items, coverage, manual, today):
 <p>{today}. {working} of {len(coverage)} sources returned results. Confirm every listing on the university's own site.</p>
 <form><label>Filter <input name="q"></label><label>Degree <select name="d"><option value="">Any<option>PhD<option>MS</select></label>
 <label><input type="checkbox" name="n"> New only</label><span id="n" class="m"></span></form>
-<h2>Advertised openings</h2>{"".join(map(_card, openings)) or "<p>None found. Check source coverage below.</p>"}
+<h2>Close matches ({len(close)})</h2>{"".join(map(_card, close)) or "<p>None found. Check source coverage below.</p>"}
+<h2>Broader matches ({len(openings) - len(close)})</h2><p>These match only part of your interest.</p>
+{"".join(_card(i) for i in openings if i.score < CLOSE)}
 <h2>People to contact ({len(leads)})</h2><p>These researchers have recent grants or papers on your topic. They have not
 advertised an opening; check their lab page before writing.</p>{"".join(map(_card, leads))}
 <h2>Search these yourself</h2><p>These sites are not searched automatically.</p><ul>
 {"".join(f'<li><a href="{e(u)}">{e(n)}</a> {e(q)}</li>' for n, u, q in links)}</ul>
 <h2>Source coverage</h2><div class="t"><table><tr><th>Source<th>Status<th>Found<th>Kept<th>Detail</tr>
-{"".join(f'<tr><td>{e(r["source"])}<td>{e(r["status"])}<td>{r["found"]}<td>{r["kept"]}<td>{e(r["detail"])}</tr>' for r in coverage)}
+{"".join(f'<tr><td>{e(r["source"])}<td>{e(r["status"])}<td>{r["found"]}<td>{r["kept"]}<td>{e(r["detail"])}{_self_search(r)}</tr>' for r in coverage)}
 </table></div><script>{JS}</script></html>"""
     (out / "report.html").write_text(html, encoding="utf-8")
     rows = [asdict(i) for i in items]

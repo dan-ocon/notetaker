@@ -28,6 +28,7 @@ Use two- or three-word interests: most boards require every word to match.
 | `BRAVE_API_KEY` | Lab pages and blogs, plus indexed Reddit, LinkedIn and Google Groups posts |
 | `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET` | Direct Reddit search; Reddit must approve API access |
 | `STACKEXCHANGE_KEY` | A higher daily request limit |
+| `SEMANTIC_SCHOLAR_API_KEY` | Reliable paper search; the shared free limit is often used up |
 
 ## Adding sources
 
@@ -44,6 +45,8 @@ search URL and a pattern for job links:
 ## Limits
 
 No tool can see every opening. The program obeys `robots.txt` and does not bypass logins or bot checks.
+EURAXESS forbids automated job searches, and FindAPhD, FindAMasters, Academic Positions and ScholarshipDb
+turned away automated requests when tested, so the report links to a ready-made search on each instead.
 Relevance, degree and deadline are read by pattern matching, so confirm each listing on the university's site.
 
 Tests: `python -m pytest`

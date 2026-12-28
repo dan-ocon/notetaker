@@ -37,7 +37,7 @@ def relevance(interests, title, body=""):
 
 PHD = re.compile(r"\b(ph\.?\s?d\.?s?|d\.?phil|doctora(?:l|te|nd\w*)|doktorand\w*|promotion\w*stelle|"
                  r"stipendiat\w*|promovend\w*)\b", re.I)
-MS_CASED = re.compile(r"\bM\.?S\.?c?\b|\bMRes\b|\bMPhil\b|\b[Mm]aster'?s?\b")
+MS_CASED = re.compile(r"\bM\.?S\.?c?\b|\bMsc\b|\bMRes\b|\bMPhil\b|\b[Mm]aster'?s?\b")
 GRAD = re.compile(r"\bgraduate (?:student|research|assistant|position|opportunit)\w*", re.I)
 OTHER = re.compile(r"\b(post-?\s?doc\w*|professor\w*|lecturer|faculty position|research fellow|"
                    r"technician|undergraduate|head of)\b", re.I)
@@ -101,14 +101,35 @@ def _date(m):
         return None
 
 
-def deadline(text):
-    """Latest date found shortly after a deadline cue; None if there is none."""
+NO_YEAR = re.compile(rf"^\W*(?:on\s+)?(\d{{1,2}})(?:st|nd|rd|th)?\s+{_M}(?!,?\s+\d{{4}})|"
+                     rf"^\W*(?:on\s+)?{_M}\s+(\d{{1,2}})(?:st|nd|rd|th)?(?!\d|,?\s+\d{{4}})", re.I)
+
+
+def deadline(text, today=None):
+    """Latest date shortly after a deadline cue. A date with no year gets the nearest one
+    that is at most two months past."""
+    today = today or date.today()
     found = []
     for cue in CUE.finditer(text):
         m = DATE.search(text[cue.end(): cue.end() + 70])
         if m and (d := _date(m)):
             found.append(d)
+        elif m := NO_YEAR.search(text[cue.end(): cue.end() + 40]):
+            day, month = (m[1], m[2]) if m[1] else (m[4], m[3])
+            for year in (today.year - 1, today.year, today.year + 1):
+                try:
+                    d = date(year, MONTHS[month.lower()], int(day))
+                except ValueError:
+                    continue
+                if (today - d).days <= 60:
+                    found.append(d)
+                    break
     return max(found, default=None)
+
+
+def filled(text):
+    return bool(re.search(r"\b(?:position|studentship|assistantship)s? (?:has been |have been |is |are |now )*"
+                          r"(?:filled|closed)\b|\(filled\)|no longer accepting", text, re.I))
 
 
 def funding(text):

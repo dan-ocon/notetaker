@@ -53,7 +53,7 @@ class Client:
                 r = self._send("GET", root + "/robots.txt")
                 rules = robotparser.RobotFileParser()
                 if r.status_code in (401, 403):
-                    rules.disallow_all = True
+                    raise SourceError("blocked", "site refuses automated access")
                 elif r.status_code >= 500:
                     raise SourceError("error", f"robots.txt returned HTTP {r.status_code}")
                 elif r.status_code >= 400:
@@ -86,8 +86,10 @@ class Client:
 
     @staticmethod
     def _check(r):
-        if r.status_code in (401, 403, 429):
-            raise SourceError("blocked", f"HTTP {r.status_code}")
+        if r.status_code == 429 or "throttle_violation" in r.text[:500]:
+            raise SourceError("rate limited", "too many requests from this network; try later or add a key")
+        if r.status_code in (401, 403):
+            raise SourceError("blocked", f"site refused automated access (HTTP {r.status_code})")
         if r.status_code >= 400:
             raise SourceError("error", f"HTTP {r.status_code}")
         return r

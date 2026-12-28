@@ -16,7 +16,7 @@ def main(argv=None):
                    help="repeatable; worldwide sources always run, and their results are not filtered by region")
     p.add_argument("--no-leads", action="store_true", help="skip researchers with recent grants or papers")
     p.add_argument("--min-score", type=int, default=40, help="relevance cut-off, 0-100 (default 40)")
-    p.add_argument("--max-age", type=int, default=365, help="drop posts older than this many days")
+    p.add_argument("--max-age", type=int, default=270, help="drop posts older than this many days (default 270)")
     p.add_argument("--sources", help="JSON file with extra sources, same shape as sources.json")
     p.add_argument("--out", default="results")
     a = p.parse_args(argv)
@@ -37,6 +37,7 @@ def main(argv=None):
     seen_file.write_text(json.dumps(sorted(seen | {i.url for i in items})))
     n = sum(i.kind == "opening" for i in items)
     failed = sum(r["status"] not in ("ok", "partial", "empty") for r in coverage)
-    print(f"\n{n} openings, {len(items) - n} people to contact, {sum(i.new for i in items)} new. "
+    close = sum(i.kind == "opening" and i.score >= report.CLOSE for i in items)
+    print(f"\n{n} openings ({close} close matches), {len(items) - n} people to contact, {sum(i.new for i in items)} new. "
           f"{failed} of {len(coverage)} sources could not be searched.\nReport: {path.resolve()}")
     return 1 if failed == len(coverage) else 0

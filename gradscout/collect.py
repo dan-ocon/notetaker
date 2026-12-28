@@ -3,7 +3,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
-from urllib.parse import quote, quote_plus, urljoin, urlsplit, urlunsplit
+from urllib.parse import quote_plus, unquote, urljoin, urlsplit, urlunsplit
 import xml.etree.ElementTree as ET
 
 from bs4 import BeautifulSoup
@@ -44,7 +44,14 @@ def _key(url):
 
 def board(client, src, query):
     """Any listing page: find links that look like jobs and read the card around each."""
-    url = fill(src["url"], query)
+    for suffix in ["", *src.get("more", [])]:
+        found = list(_cards(client, src, fill(src["url"], query) + suffix))
+        yield from found
+        if not found:
+            break
+
+
+def _cards(client, src, url):
     soup = BeautifulSoup(client.page(url).text, "lxml")
     pattern = re.compile(src["link"])
     links = {}
@@ -62,12 +69,19 @@ def board(client, src, query):
                 break
             if any(id(x) in matching and id(x) not in own for x in parent.find_all("a")):
                 break
+            if parent.find(["form", "input", "nav"]) and len(parent.get_text()) > 600:
+                break  # page furniture: it echoes the search terms
             card = parent
-        heading = card.find(["h1", "h2", "h3", "h4"])
+        heading = card.find(["h1", "h2", "h3", "h4", "h5", "h6"])
         if len(title) < 12 and heading:
             title = clean(str(heading))
+        if src.get("title_from_url"):  # EvolDir files: Place.TopicInCamelCase
+            title = re.sub(r"[._-]+|(?<=[a-z])(?=[A-Z])", " ", unquote(href.rsplit("/", 1)[-1])).strip()
+        title = re.sub(r"^View details\s+", "", title)
+        text = clean(str(card))[:3000]
+        posted = re.search(src["date"], text) if src.get("date") else None
         if title:
-            yield Item(title[:250], href, src["name"], clean(str(card))[:3000])
+            yield Item(title[:250], href, src["name"], text, posted.group(0) if posted else "")
 
 
 def page(client, src, query):
@@ -78,9 +92,15 @@ def page(client, src, query):
         text = clean(str(block))
         if len(text) < 40 or block.find(["tr", "li", "article"]):
             continue
-        a = block.find("a", href=True)
+        posted = ""
+        if src.get("id_date"):  # ecophys-jobs.org anchors end in the month posted: msu0826
+            anchor = block.find("a", id=True) or block.find_previous("a", id=True)
+            m = re.search(r"(\d\d)(\d\d)$", anchor["id"]) if anchor else None
+            posted = f"20{m[2]}-{m[1]}-01" if m else ""
+            url = f"{url.split('#')[0]}#{anchor['id']}" if anchor else url
+        a = block.find("a", href=re.compile("^http"))
         link = urljoin(url, a["href"]) if a else url
-        yield Item(text[:140], link if link.startswith("http") else url, src["name"], text[:3000])
+        yield Item(text[:140], link, src["name"], text[:3000], posted)
 
 
 def feed(client, src, query):
@@ -112,8 +132,11 @@ def telegram(client, src, query):
         body, when = msg.select_one(".tgme_widget_message_text"), msg.select_one("a.tgme_widget_message_date")
         if body and when:
             text, stamp = clean(str(body)), when.find("time")
-            yield Item(text[:140], when["href"], src["name"], text[:3000],
-                       stamp.get("datetime", "") if stamp else "")
+            # Round-ups number many positions in one message; judge each separately.
+            entries = re.split(r"(?:^|\s)\d{1,2}\.\s+", text)[1:]
+            for entry in entries if len(entries) > 2 else [text]:
+                yield Item(entry[:140], when["href"], src["name"], entry[:3000],
+                           stamp.get("datetime", "") if stamp else "")
 
 
 def bluesky(client, src, query):
@@ -229,7 +252,8 @@ def nih(client, src, query):
 
 def scholar(client, src, query):
     year = date.today().year
-    data = client.api("GET", src["url"], params={
+    key = os.getenv("SEMANTIC_SCHOLAR_API_KEY")
+    data = client.api("GET", src["url"], headers={"x-api-key": key} if key else {}, params={
         "query": query, "year": f"{year - 1}-", "limit": 50,
         "fields": "title,abstract,url,publicationDate,authors.name,authors.affiliations"})
     for p in data.get("data", []):
@@ -240,32 +264,17 @@ def scholar(client, src, query):
 
 
 def gtr(client, src, query):
-    data = client.api("GET", src["url"], params={"term": query, "page": 1, "fetchSize": 25},
-                      headers={"Accept": "application/json"})
-    yield from _gtr_items(src, data)
-
-
-def _gtr_items(src, node):
-    """Walk the response for project objects; its nesting has changed between versions."""
-    if isinstance(node, list):
-        for n in node:
-            yield from _gtr_items(src, n)
-    elif isinstance(node, dict):
-        if isinstance(node.get("project"), dict) and node["project"].get("title"):
-            p = node["project"]
-            org = (node.get("leadResearchOrganisation") or node.get("leadOrganisation") or {}).get("name", "")
-            people = node.get("personRoles") or node.get("personRole") or [{}]
-            person = people[0].get("fullName") or "UKRI investigator"
-            ref = p.get("grantReference") or p.get("identifier") or p.get("id", "")
-            start = (p.get("fund") or {}).get("start", "")
-            if isinstance(start, (int, float)):
-                start = str(_utc(start / 1000))
-            yield _lead(src, person, org, p["title"],
-                        f"https://gtr.ukri.org/projects?ref={quote(str(ref), safe='')}",
-                        p.get("abstractText") or "", start)
-        else:
-            for v in node.values():
-                yield from _gtr_items(src, v)
+    """UKRI awards. The search response has no investigator names; the linked page does."""
+    for n in (1, 2, 3):
+        awards = client.api("GET", src["url"], params={
+            "query": query, "page": n, "size": 100, "sortfield": "startDate", "sortorder": "D"}).get("awardList", [])
+        for a in (w.get("awardListItem", {}) for w in awards):
+            if a.get("grantCategory") != "Studentship" and a.get("projectStatus", "Active") == "Active":
+                org = a.get("leadOrgName", "")
+                yield _lead(src, org or "UKRI award", org, a.get("projectTitle", ""),
+                            "https://gtr.ukri.org" + (a.get("uiPath") or f"/find-research-and-innovation/project/{a.get('id', '')}"), "", (a.get("startDate") or "")[:10])
+        if not awards:
+            break
 
 
 COLLECTORS = {f.__name__: f for f in (board, page, feed, telegram, bluesky, reddit, stackexchange, brave,

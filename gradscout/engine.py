@@ -8,8 +8,11 @@ from importlib.resources import files
 from pathlib import Path
 
 from . import text
-from .collect import COLLECTORS
+from .collect import COLLECTORS, fill
 from .net import SourceError
+
+
+LEAD_AGE = 550  # days since a grant started or a paper appeared
 
 
 def load_sources(extra=None):
@@ -33,7 +36,7 @@ def run_source(client, src, interests):
             items += _query(client, src, q)
         except SourceError as e:
             problems.append((e.status, str(e)))
-            if e.status in ("needs key", "disallowed", "blocked"):
+            if e.status in ("needs key", "disallowed", "blocked", "rate limited"):
                 break
         except Exception as e:  # a site changed shape; report it and carry on
             problems.append(("error", f"{type(e).__name__}: {e}"))
@@ -43,15 +46,18 @@ def run_source(client, src, interests):
             status = "partial"
     else:
         status, detail = ("ok", "") if items else ("empty", "no results, or the page layout changed")
-    return items, {"source": src["name"], "status": status, "found": len(items), "detail": detail}
+    return items, {"source": src["name"], "status": status, "found": len(items), "detail": detail,
+                   "link": fill(src.get("page_url") or src.get("url", ""), interests[0])}
 
 
 def _query(client, src, q):
     collector = COLLECTORS[src["kind"]]
     got = list(collector(client, src, q))
     words = q.split()
-    if not got and len(words) > 2 and "{q}" in src.get("url", ""):
-        got = list(collector(client, src, " ".join(words[-2:])))  # boards AND every word
+    if len(got) < 10 and len(words) > 1 and src["kind"] == "board" and "{q}" in src["url"]:
+        for word in words:  # boards require every word, so widen; ranking removes the noise
+            if len(word) > 4:
+                got += collector(client, src, word)
     return got
 
 
@@ -76,10 +82,12 @@ def assess(item, src, interests, want, today, min_score, max_age):
     if item.score < min_score:
         return False
     if item.kind == "lead":
-        return True
+        return not when or (today - when).days <= LEAD_AGE
+    if src.get("needs_date") and not when:
+        return False
     if when and (today - when).days > max_age:
         return False
-    if text.other_job(item.title):
+    if text.other_job(item.title) or text.filled(body):
         return False
     if src.get("social") and not text.is_opening(item.title, item.text):
         return False
@@ -90,7 +98,7 @@ def assess(item, src, interests, want, today, min_score, max_age):
     if not found & want:
         return False
     item.degrees = sorted(found)
-    due = parse_when(item.deadline) or text.deadline(body)
+    due = parse_when(item.deadline) or text.deadline(body, when or today)
     item.deadline = str(due) if due else ""
     if due and due < today:
         return False
@@ -115,7 +123,7 @@ def dedupe(items):
 
 
 def search(client, data, interests, want=("PhD", "MS"), regions=None, leads=True, min_score=40,
-           max_age=365, today=None, progress=lambda row: None):
+           max_age=270, today=None, progress=lambda row: None):
     today, want = today or date.today(), set(want)
     chosen = [s for s in data["sources"]
               if (leads or not s.get("lead"))
