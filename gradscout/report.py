@@ -1,0 +1,75 @@
+"""Write results as a self-contained HTML page, CSV and JSON."""
+import csv
+import json
+from dataclasses import asdict
+from html import escape
+from pathlib import Path
+
+from .collect import fill
+
+CSS = """:root{color-scheme:light dark;--fg:#1c2523;--bg:#fafbfa;--mute:#5b6965;--line:#d5dcd9;--acc:#0b6352}
+@media(prefers-color-scheme:dark){:root{--fg:#e5ebe9;--bg:#151a19;--mute:#9caaa6;--line:#333d3a;--acc:#6fcdb8}}
+body{font:16px/1.5 system-ui,sans-serif;color:var(--fg);background:var(--bg);max-width:60rem;margin:auto;padding:2rem 1rem}
+h1{line-height:1.2}a{color:var(--acc)}.m{color:var(--mute);font-size:.9rem}article{border-top:1px solid var(--line);padding:1rem 0}
+h3{margin:0;font-size:1.05rem;overflow-wrap:anywhere}article p{margin:.3rem 0;overflow-wrap:anywhere}
+.w{color:#a3480c}@media(prefers-color-scheme:dark){.w{color:#f0a66e}}
+form{display:flex;flex-wrap:wrap;gap:1rem;margin:1rem 0}input,select{font:inherit;padding:.4rem}
+table{border-collapse:collapse;width:100%;font-size:.9rem}td,th{text-align:left;padding:.35rem;border-bottom:1px solid var(--line)}
+.t{overflow-x:auto}"""
+JS = """const f=document.forms[0];f.oninput=()=>{const q=f.q.value.toLowerCase();let n=0;
+document.querySelectorAll('article').forEach(a=>{const ok=a.textContent.toLowerCase().includes(q)
+&&(!f.d.value||a.dataset.d.includes(f.d.value)||!a.dataset.d)&&(!f.n.checked||a.dataset.n=='1');a.hidden=!ok;n+=ok});
+document.getElementById('n').textContent=n+' shown'};f.onsubmit=e=>e.preventDefault();"""
+
+
+def _card(i):
+    e = escape
+    url = i.url if i.url.startswith(("http://", "https://")) else "#"
+    facts = [i.org, " / ".join(i.degrees), f"deadline {i.deadline}" if i.deadline else
+             ("deadline not found" if i.kind == "opening" else ""), i.funding,
+             f"{'started/published' if i.kind == 'lead' else 'posted'} {i.posted}" if i.posted else "",
+             f"match {i.score}", "via " + ", ".join([i.source, *i.also_on]), "NEW" if i.new else ""]
+    warn = f'<p class="w">Check: {e("; ".join(i.warnings))}</p>' if i.warnings else ""
+    return (f'<article data-d="{e(" ".join(i.degrees))}" data-n="{int(i.new)}"><h3><a href="{e(url)}" '
+            f'rel="noopener noreferrer">{e(i.title)}</a></h3><p class="m">{e(" · ".join(filter(None, facts)))}</p>'
+            f'<p>{e(i.text[:320])}</p>{warn}</article>')
+
+
+def write(outdir, interests, items, coverage, manual, today):
+    out = Path(outdir)
+    out.mkdir(parents=True, exist_ok=True)
+    openings = [i for i in items if i.kind == "opening"]
+    leads = [i for i in items if i.kind == "lead"]
+    links = [(m["name"], fill(m["url"], q), q if "{q}" in m["url"] else "")
+             for m in manual for q in (interests if "{q}" in m["url"] else interests[:1])]
+    e = escape
+    working = sum(r["status"] in ("ok", "partial") for r in coverage)
+    html = f"""<!DOCTYPE html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Graduate openings</title><style>{CSS}</style><h1>{len(openings)} openings for {e(", ".join(interests))}</h1>
+<p>{today}. {working} of {len(coverage)} sources returned results. Confirm every listing on the university's own site.</p>
+<form><label>Filter <input name="q"></label><label>Degree <select name="d"><option value="">Any<option>PhD<option>MS</select></label>
+<label><input type="checkbox" name="n"> New only</label><span id="n" class="m"></span></form>
+<h2>Advertised openings</h2>{"".join(map(_card, openings)) or "<p>None found. Check source coverage below.</p>"}
+<h2>People to contact ({len(leads)})</h2><p>These researchers have recent grants or papers on your topic. They have not
+advertised an opening; check their lab page before writing.</p>{"".join(map(_card, leads))}
+<h2>Search these yourself</h2><p>These sites are not searched automatically.</p><ul>
+{"".join(f'<li><a href="{e(u)}">{e(n)}</a> {e(q)}</li>' for n, u, q in links)}</ul>
+<h2>Source coverage</h2><div class="t"><table><tr><th>Source<th>Status<th>Found<th>Kept<th>Detail</tr>
+{"".join(f'<tr><td>{e(r["source"])}<td>{e(r["status"])}<td>{r["found"]}<td>{r["kept"]}<td>{e(r["detail"])}</tr>' for r in coverage)}
+</table></div><script>{JS}</script></html>"""
+    (out / "report.html").write_text(html, encoding="utf-8")
+    rows = [asdict(i) for i in items]
+    (out / "results.json").write_text(json.dumps({"interests": interests, "date": str(today), "items": rows,
+                                                  "coverage": coverage}, indent=1, ensure_ascii=False), encoding="utf-8")
+    cols = ["kind", "score", "title", "org", "degrees", "deadline", "funding", "posted", "source", "url", "new", "warnings"]
+    with open(out / "results.csv", "w", newline="", encoding="utf-8-sig") as fh:
+        w = csv.writer(fh)
+        w.writerow(cols)
+        for r in rows:
+            w.writerow([_cell("; ".join(r[c]) if isinstance(r[c], list) else r[c]) for c in cols])
+    return out / "report.html"
+
+
+def _cell(v):
+    """Stop spreadsheet programs running scraped text as a formula."""
+    return "'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@") else v

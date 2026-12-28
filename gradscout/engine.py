@@ -1,0 +1,132 @@
+"""Run every source, then filter, rank and de-duplicate."""
+import json
+import re
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime
+from email.utils import parsedate_to_datetime
+from importlib.resources import files
+from pathlib import Path
+
+from . import text
+from .collect import COLLECTORS
+from .net import SourceError
+
+
+def load_sources(extra=None):
+    data = json.loads(files(__package__).joinpath("sources.json").read_text())
+    if extra:
+        more = json.loads(Path(extra).read_text())
+        data["sources"] += more.get("sources", [])
+        data["manual"] += more.get("manual", [])
+    for s in data["sources"]:
+        if s.get("kind") not in COLLECTORS:
+            raise ValueError(f"source {s.get('name')!r} has unknown kind {s.get('kind')!r}")
+    return data
+
+
+def run_source(client, src, interests):
+    """Return (items, status row). A failing source never stops the others."""
+    items, problems = [], []
+    queries = interests if "{q}" in src.get("url", "{q}") or src["kind"] not in ("board", "page", "feed") else interests[:1]
+    for q in queries:
+        try:
+            items += _query(client, src, q)
+        except SourceError as e:
+            problems.append((e.status, str(e)))
+            if e.status in ("needs key", "disallowed", "blocked"):
+                break
+        except Exception as e:  # a site changed shape; report it and carry on
+            problems.append(("error", f"{type(e).__name__}: {e}"))
+    if problems:
+        status, detail = problems[0]
+        if items:
+            status = "partial"
+    else:
+        status, detail = ("ok", "") if items else ("empty", "no results, or the page layout changed")
+    return items, {"source": src["name"], "status": status, "found": len(items), "detail": detail}
+
+
+def _query(client, src, q):
+    collector = COLLECTORS[src["kind"]]
+    got = list(collector(client, src, q))
+    words = q.split()
+    if not got and len(words) > 2 and "{q}" in src.get("url", ""):
+        got = list(collector(client, src, " ".join(words[-2:])))  # boards AND every word
+    return got
+
+
+def parse_when(value):
+    value = str(value or "").strip()
+    for parse in (lambda v: datetime.fromisoformat(v.replace("Z", "+00:00")).date(),
+                  lambda v: datetime.strptime(v, "%m/%d/%Y").date(),
+                  lambda v: parsedate_to_datetime(v).date()):
+        try:
+            return parse(value)
+        except (ValueError, TypeError, IndexError):
+            pass
+    return None
+
+
+def assess(item, src, interests, want, today, min_score, max_age):
+    """Fill in the item's details. Returns False if it should be dropped."""
+    body = f"{item.title}\n{item.text}"
+    item.score = text.relevance(interests, item.title, item.text)
+    when = parse_when(item.posted)
+    item.posted = str(when) if when else ""
+    if item.score < min_score:
+        return False
+    if item.kind == "lead":
+        return True
+    if when and (today - when).days > max_age:
+        return False
+    if text.other_job(item.title):
+        return False
+    if src.get("social") and not text.is_opening(item.title, item.text):
+        return False
+    found = text.degrees(item.title, item.text)
+    if not found:
+        default = src.get("degree")
+        found = {"PhD", "MS"} if default == "any" else {default} if default else set()
+    if not found & want:
+        return False
+    item.degrees = sorted(found)
+    due = parse_when(item.deadline) or text.deadline(body)
+    item.deadline = str(due) if due else ""
+    if due and due < today:
+        return False
+    item.funding, item.warnings = text.funding(body), text.warnings(body)
+    return True
+
+
+def dedupe(items):
+    seen, out = {}, []
+    for it in sorted(items, key=lambda i: (-i.score, -len(i.text))):
+        url = re.sub(r"^https?://(www\.)?|/$", "", it.url)
+        title = " ".join(re.findall(r"\w+", it.title.lower()))
+        keys = [(it.kind, url, title)] + ([(it.kind, title)] if len(title) > 45 else [])
+        twin = next((seen[k] for k in keys if k in seen), None)
+        if twin:
+            if it.source != twin.source and it.source not in twin.also_on:
+                twin.also_on.append(it.source)
+        else:
+            out.append(it)
+            seen.update(dict.fromkeys(keys, it))
+    return out
+
+
+def search(client, data, interests, want=("PhD", "MS"), regions=None, leads=True, min_score=40,
+           max_age=365, today=None, progress=lambda row: None):
+    today, want = today or date.today(), set(want)
+    chosen = [s for s in data["sources"]
+              if (leads or not s.get("lead"))
+              and (not regions or s["region"] in regions or s["region"] == "world")]
+    kept, coverage = [], []
+    with ThreadPoolExecutor(12) as pool:
+        for src, (items, row) in zip(chosen, pool.map(lambda s: run_source(client, s, interests), chosen)):
+            good = [i for i in items if assess(i, src, interests, want, today, min_score, max_age)]
+            row["kept"] = len(good)
+            kept += good
+            coverage.append(row)
+            progress(row)
+    ranked = sorted(dedupe(kept), key=lambda i: (-i.score, i.deadline or "9999"))
+    return ranked, coverage

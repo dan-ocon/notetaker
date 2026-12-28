@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gradscout"
+version = "0.1.0"
+description = "Search many public sources for PhD and master's openings"
+requires-python = ">=3.10"
+dependencies = ["requests", "beautifulsoup4", "lxml"]
+
+[project.scripts]
+gradscout = "gradscout.cli:main"
+
+[tool.setuptools]
+packages = ["gradscout"]
+
+[tool.setuptools.package-data]
+gradscout = ["sources.json"]
