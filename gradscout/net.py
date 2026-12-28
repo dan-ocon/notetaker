@@ -35,7 +35,7 @@ class _Session(requests.Session):
         target = super().get_redirect_target(resp)
         if target and target.startswith("http://") and resp.url.startswith("https://"):
             secure = "https://" + target[7:]
-            if urlsplit(secure).netloc == urlsplit(resp.url).netloc and secure != resp.url:
+            if urlsplit(secure).netloc.removeprefix("www.") == urlsplit(resp.url).netloc.removeprefix("www.") and secure != resp.url:
                 return secure
         return target
 
@@ -61,7 +61,7 @@ class Client:
                 with _Session() as session:
                     return self._read(session.request(method, url, headers=headers, timeout=self.timeout, stream=True, **kw))
             except requests.exceptions.ProxyError as e:
-                raise SourceError("blocked", f"network policy or proxy refused {host}") from e
+                raise SourceError("blocked", f"could not reach {host} (dead address, or blocked by the network)") from e
             except requests.exceptions.SSLError as e:
                 raise SourceError("error", f"{host} has an invalid security certificate") from e
             except requests.RequestException as e:

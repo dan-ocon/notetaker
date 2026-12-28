@@ -164,7 +164,7 @@ def telegram(client, src, query):
 
 
 def bluesky(client, src, query):
-    for degree in ("PhD position", "graduate student recruiting"):
+    for degree in ("PhD position", "graduate student recruiting", "colleague recruiting PhD"):
         data = client.api("GET", src["url"], params={"q": f"{query} {degree}", "limit": 50, "sort": "latest"})
         for p in data.get("posts", []):
             words, handle = p["record"].get("text", ""), p["author"]["handle"]

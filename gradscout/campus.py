@@ -11,6 +11,7 @@ import re
 import sqlite3
 import threading
 import time
+import zlib
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import date, timedelta
 from importlib.resources import files
@@ -154,7 +155,8 @@ def read(markup, url):
 SCHEMA = """
 create table if not exists uni(url text primary key, name text, country text, status text, pages int, offers int,
                                checked text, detail text);
-create table if not exists page(url text primary key, uni text, topical int);
+create table if not exists page(url text primary key, uni text, topical int, parent_topical int, offsite int, title text,
+                                lines blob);
 create table if not exists offer(url text primary key, uni text, name text, country text, title text, quote text,
                                  body text, state text, first_seen text, checked text);
 create index if not exists page_uni on page(uni);
@@ -182,8 +184,9 @@ class Store:
             if result["pages"]:  # keep earlier findings if the site was down today
                 self.db.execute("delete from offer where uni=?", (url,))
                 self.db.execute("delete from page where uni=?", (url,))
-            self.db.executemany("insert or replace into page values(?,?,?)",
-                                [(u, url, int(t)) for u, t in result["useful"].items()])
+            self.db.executemany("insert or replace into page values(?,?,?,?,?,?,?)", [
+                (p["url"], url, int(p["topical"]), int(p["parent_topical"]), int(p["offsite"]), p["title"],
+                 zlib.compress("\n".join(p["lines"]).encode())) for p in result["useful"].values()])
             self.db.executemany("insert or replace into offer values(?,?,?,?,?,?,?,?,?,?)", [
                 (o["url"], url, name, country, o["title"], o["quote"], o["body"], o["state"],
                  first.get(o["url"], str(today)), str(today)) for o in result["offers"]])
@@ -210,6 +213,38 @@ def sitemap_links(client, root, budget=4):
     return heapq.nlargest(12, (s for s in scored if s[0] >= 5))
 
 
+def opening_on(title, lines, topical, today):
+    """The recruiting statement on a page, if it concerns the environment."""
+    hit = text.recruiting(lines, today)
+    if hit and (topical or CORE.search(text.plain(f"{title} {hit[0]} {hit[1]}"))):
+        return hit
+    return None
+
+
+def reread(path, today=None):
+    """Judge the saved pages again, for example after the wording rules change. Visits nothing."""
+    today = today or date.today()
+    store, found = Store(path), 0
+    with store.lock, store.db:
+        unis = {r[0]: r[1:] for r in store.db.execute("select url, name, country, checked from uni")}
+        first = dict(store.db.execute("select url, first_seen from offer"))
+        store.db.execute("delete from offer")
+        quotes = set()
+        for url, uni, topical, title, blob in store.db.execute("select url, uni, topical, title, lines from page").fetchall():
+            if uni not in unis:
+                continue
+            lines = zlib.decompress(blob).decode().split("\n")
+            hit = opening_on(title, lines, topical, today)
+            if hit and (uni, hit[0]) not in quotes:
+                quotes.add((uni, hit[0]))
+                name, country, checked = unis[uni]
+                store.db.execute("insert or replace into offer values(?,?,?,?,?,?,?,?,?,?)", (
+                    url, uni, name, country, title, hit[0], f"{hit[1]} | {' '.join(lines)[:1200]}", hit[2],
+                    first.get(url, checked), checked))
+                found += 1
+    return found
+
+
 def scan(client, uni, known=(), pages=30, seconds=300, today=None):
     """Crawl one university. Returns its useful pages, openings and a status."""
     today, start = today or date.today(), time.monotonic()
@@ -233,7 +268,15 @@ def scan(client, uni, known=(), pages=30, seconds=300, today=None):
             home = client.page(attempt)
             break
         except SourceError as e:
-            result.update(status=e.status, detail=str(e))
+            if not result["detail"]:
+                result.update(status=e.status, detail=str(e))
+    if home is None and (starts := departments(uni[2])):  # the front page may refuse us, a department may not
+        for start_page in starts:
+            try:
+                home = client.page(start_page)
+                break
+            except SourceError:
+                pass
     if home is None:
         return result
     result.update(status="ok", detail="")
@@ -242,6 +285,11 @@ def scan(client, uni, known=(), pages=30, seconds=300, today=None):
     seen.add(canonical(root))
     for url, topical in known:
         push(20, url, bool(topical), 1)
+    for url in departments(uni[2]):
+        push(15, url, True, 1)
+    if len(read(home.text, home.url)[2]) < 5:  # menus drawn by script; try the usual addresses
+        for guess in ("academics", "departments", "colleges", "research", "graduate", "facultades", "investigacion", "posgrado"):
+            push(5, urljoin(root, "/" + guess), False, 1)
     for score, url in sitemap_links(client, root):
         push(score, url, False, 1)
     todo = (root, False, 0, home)
@@ -262,13 +310,15 @@ def scan(client, uni, known=(), pages=30, seconds=300, today=None):
             off = base_domain(urlsplit(response.url).netloc) not in domains
             topical = bool(TOPIC.search(here)) or (off and parent_topical)
             if topical or parent_topical:
-                hit = text.recruiting(lines, today)
+                hit = opening_on(title, lines, topical, today)
                 if hit and hit[0] not in quotes:
                     quotes.add(hit[0])  # the same banner can repeat on every page
                     result["offers"].append({"url": response.url, "title": title, "quote": hit[0],
                                              "body": f"{hit[1]} | {' '.join(lines)[:1200]}", "state": hit[2]})
                 if hit or (topical and (LAB.search(here) or OPENING.search(here) or GRAD.search(here))):
-                    result["useful"][canonical(response.url)] = topical
+                    result["useful"][canonical(response.url)] = {
+                        "url": response.url, "topical": topical, "parent_topical": parent_topical, "offsite": off,
+                        "title": title, "lines": lines[:1500]}
                     if hit or LAB.search(here) or OPENING.search(here):
                         budget = min(budget + 4, pages * 4)  # keep going where labs are turning up
             if depth < 6:
@@ -303,6 +353,23 @@ def scan(client, uni, known=(), pages=30, seconds=300, today=None):
     if not result["useful"] and not result["offers"]:
         result["status"] = "nothing relevant"
     return result
+
+
+_departments = {}
+
+
+def departments(uni_url):
+    """Known environmental departments of a university, from departments.txt."""
+    if not _departments:
+        for line in files(__package__).joinpath("data/departments.txt").read_text().split():
+            _departments.setdefault(base_domain(urlsplit(line).netloc), []).append(line)
+    return _departments.get(base_domain(urlsplit(uni_url).netloc), [])
+
+
+def unread(path):
+    """Universities the last scan could not read: (country, name, url, reason)."""
+    with sqlite3.connect(path) as db:
+        return db.execute("select country, name, url, detail from uni where pages = 0 order by country, name").fetchall()
 
 
 def universities(countries=None):
@@ -368,7 +435,11 @@ def main(argv=None):
     p.add_argument("--workers", type=int, default=40)
     p.add_argument("--every", type=int, default=21, help="rescan a site after this many days (default 21)")
     p.add_argument("--db", default="campus.db")
+    p.add_argument("--reread", action="store_true", help="judge saved pages again without visiting any site")
     a = p.parse_args(argv)
+    if a.reread:
+        print(f"{reread(a.db)} recruiting pages among those saved")
+        return 0
     groups = {"ENGLISH": ENGLISH, "SPANISH": SPANISH}
     countries = {c for x in a.country or [] for c in groups.get(x.upper(), [x.upper()])}
     unknown = countries - set(ENGLISH + SPANISH)

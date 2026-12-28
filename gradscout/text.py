@@ -97,6 +97,8 @@ OFFER = re.compile(
     r"(?:open|funded|available|new) (?:\w+[ -]){0,4}(?:position|studentship|assistantship|opening)|"
     r"(?:ph\.?d\.?|doctoral|m\.?sc?\.?|master'?s?|graduate)(?: \w+){0,2} (?:position|studentship|opening|"
     r"opportunit|assistantship|vacanc|advert|scholarship|project)\w*|funded (?:ph\.?d|m\.?sc?|master)\w*|(?:join|joining) (?:my|our) (?:lab|group|team)|"
+    r"(?:colleague|friend|collaborator|supervisor|advisor|colega|compañer[oa])s? .{0,80}(?:recruit|hiring|seeking|looking for|"
+    r"has an?|have an?|busca|ofrece)\w* .{0,60}(?:ph\.?d|m\.?sc?|master|graduate|doctora|maestr|tesis)|"
     r"(?:recruiting|hiring|seeking) (?:\w+[ -]){0,4}(?:ph\.?d|graduate|master|msc?|doctoral)|"
     r"(?:se busca|buscamos|se ofrece|ofrecemos|oferta|convoca|contrato|beca|plaza|vacante)\w*(?: [^\s.]+){0,8} "
     r"(?:doctora\w+|predoctoral\w*|maestr[ií]a|m[aá]ster|mag[ií]ster|tesis|tesista|posgrado|postgrado))", re.I)
@@ -193,7 +195,7 @@ _DEG = (r"(?:ph\.?\s?d\.?s?|doctoral|doctorate|m\.?\s?sc?\.?|master'?s?|graduate
         r"tesis (?:de|doctoral)|posgrado|postgrado)")
 _PLACE = r"(?!\s+(?:degrees?|programme|studies|level|education|committee|dissertation|thes[ei]s|research associate))"
 RECRUIT = re.compile(
-    rf"(?<![\w-])(?:recruit(?:ing|s)?|seek(?:ing|s)?|look(?:ing|s)? for|hiring|accept(?:ing|s)?|"
+    rf"(?<![\w-])(?:recruit(?:ing|s)?|seek(?:ing|s)?|look(?:ing|s)? for|hiring|accepting|accepts? (?:applications|new|graduate|phd|ms)|"
     rf"welcom(?:e|es|ing) (?:applications|inquiries|enquiries|prospective|motivated|new|expressions)|"
     rf"invit(?:e|es|ing) applications|search(?:ing|es) for|positions? (?:is |are )?(?:currently |now )?(?:available|open) for|"
     rf"openings? for|opportunit(?:y|ies) for|busca(?:mos|n|ndo)?|se ofrecen?|ofrecemos|convocan?|seleccionar\w*|"
@@ -202,7 +204,7 @@ RECRUIT = re.compile(
     rf"[^.!?]{{0,50}}?\b(?:available|open|funded|offered|apply)\b|"
     rf"\b(?:funded|open|available) (?:[\w&/-]+ ){{0,4}}?(?<![\w-]){_DEG}(?!\w){_PLACE}[^.!?]{{0,30}}?\b(?:position|opening|studentship|assistantship|"
     rf"scholarship|project|opportunit)\w*|"
-    rf"\b(?:contrato|beca|plaza|vacante|convocatoria|postulaci[oó]n|inscripci[oó]n|admisi[oó]n)\w*[^.!?]{{0,70}}?\b{_DEG}(?!\w)",
+    rf"\b(?:contrato|beca|plaza|vacante|convocatoria)\w*[^.!?]{{0,70}}?\b{_DEG}(?!\w)",
     re.I)
 CLOSED = re.compile(
     r"\bnot (?:currently |presently |actively )?(?:be )?(?:accepting|recruiting|taking|looking|seeking|hiring|able to)|"
@@ -210,6 +212,17 @@ CLOSED = re.compile(
     r"\b(?:position|opening|studentship|vacancy)\w* (?:has|have|is|are) (?:now |been |already )*(?:filled|closed)|\bfilled\b|"
     r"\bno hay (?:plazas|vacantes|convocatorias)|\b(?:plazo|convocatoria|inscripci[oó]n\w*|postulaci[oó]n\w*)[^.]{0,25}"
     r"(?:cerrad|finalizad|vencid|concluid)", re.I)
+# Money or rules for students already enrolled, and talk about past graduates.
+NOT_PLACE = re.compile(
+    r"\b(?:travel (?:grant|support|award|opportunit|fund)|to attend|conference|awards? up to|confirmation of registration|"
+    r"rarely accept|graduates (?:go|have gone|find|work)|employability|alumni|grade point|coursework|currently enrolled|"
+    r"already enrolled|estudiantes regulares|career opportunit|job opportunit|professional opportunit|post opportunit|"
+    r"undergraduate research (?:assist|opportun)|movilidad|egresad|scholarship opportunit|underrepresented|under-represented|"
+    r"students are (?:funded|supported)|visit the following|making a gift|typically do not|funding opportunit|"
+    r"opportunities for (?:current |all |our )?(?:graduate |phd )?students(?: to|:)|while working as|as a graduate student)", re.I)
+# An undated invitation counts only in a lab's own voice, or as a plain heading.
+VOICE = re.compile(r"\b(?:i|i'm|we|we're|my|our|lab|group|busco|buscamos|nuestro|laboratorio|grupo|se busca)\b|"
+                   r"positions? available|open(?:ings)? (?:positions?|ph|ms|grad|for)|position description", re.I)
 NOW = re.compile(r"\b(?:currently|now|actively|immediate|fully[- ]funded|funded|stipend|deadline|apply by|"
                  r"fecha l[ií]mite|plazo|abierta|actualmente|financiad[ao])\b", re.I)
 
@@ -245,7 +258,7 @@ def recruiting(lines, today=None):
         if not m:
             continue
         around = " ".join(lines[max(0, n - 1): n + 3])[:900]
-        if CLOSED.search(around) or stale(around, today) or other_job(line[:200]):
+        if NOT_PLACE.search(line) or CLOSED.search(around) or stale(around, today) or other_job(line[:200]):
             continue
         due = deadline(around, today)
         if due and due < today:
@@ -253,6 +266,8 @@ def recruiting(lines, today=None):
         start = max(line.rfind(". ", 0, m.start()) + 1, 0)
         sentence = line[start: start + 220].strip()
         live = bool(due or str(next_intake(today)) in around or NOW.search(line))
+        if not live and not VOICE.search(line):
+            continue
         hits.append((live, sentence, around))
     if not hits:
         return None

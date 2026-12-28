@@ -5,6 +5,9 @@ from dataclasses import asdict
 from html import escape
 from pathlib import Path
 
+from urllib.parse import urlsplit
+
+from .campus import base_domain
 from .collect import fill
 
 CLOSE = 60  # every word of an interest appears somewhere in the listing
@@ -37,13 +40,25 @@ def _card(i):
             f'<p>{e(i.text[:320])}</p>{warn}</article>')
 
 
+def _unread(rows):
+    """Universities the scan could not read, each with a web search limited to its site."""
+    if not rows:
+        return ""
+    items = "".join(
+        f'<li>{escape(country)}: <a href="https://www.google.com/search?q=site%3A{escape(base_domain(urlsplit(url).netloc))}'
+        f'+(ecology+OR+conservation+OR+environmental)+(PhD+OR+MS)+position" rel="noopener noreferrer">{escape(name)}</a></li>'
+        for country, name, url, _ in rows)
+    return (f"<h2>Universities the scan could not read ({len(rows)})</h2><p>These sites were down, had moved, or refuse automated "
+            f"visits. Each link searches that university's site.</p><details><summary>Show the list</summary><ul>{items}</ul></details>")
+
+
 def _self_search(row):
     if row["status"] in ("ok", "partial", "needs key", "needs setup", "not scanned") or not row.get("link", "").startswith("http"):
         return ""
     return f' <a href="{escape(row["link"])}" rel="noopener noreferrer">open it yourself</a>'
 
 
-def write(outdir, interests, items, coverage, manual, today):
+def write(outdir, interests, items, coverage, manual, today, unread=()):
     out = Path(outdir)
     out.mkdir(parents=True, exist_ok=True)
     standing = [i for i in items if i.note.startswith("standing")]
@@ -68,7 +83,7 @@ specific position. Ask whether there is a place and funding.</p>{"".join(map(_ca
 advertised an opening; check their lab page before writing.</p>{"".join(map(_card, leads))}
 <h2>Search these yourself</h2><p>These sites are not searched automatically.</p><ul>
 {"".join(f'<li><a href="{e(u)}">{e(n)}</a> {e(q)}</li>' for n, u, q in links)}</ul>
-<h2>Source coverage</h2><div class="t"><table><tr><th>Source<th>Status<th>Found<th>Kept<th>Detail</tr>
+{_unread(unread)}<h2>Source coverage</h2><div class="t"><table><tr><th>Source<th>Status<th>Found<th>Kept<th>Detail</tr>
 {"".join(f'<tr><td>{e(r["source"])}<td>{e(r["status"])}<td>{r["found"]}<td>{r["kept"]}<td>{e(r["detail"])}{_self_search(r)}</tr>' for r in coverage)}
 </table></div><script>{JS}</script></html>"""
     (out / "report.html").write_text(html, encoding="utf-8")

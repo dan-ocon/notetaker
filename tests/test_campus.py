@@ -52,6 +52,7 @@ def test_run_resumes_and_feeds_search(tmp_path, monkeypatch):
     monkeypatch.setattr(text, "next_intake", lambda today=None: 2027)
     assert campus.run(db, **args) == (1, 1)
     assert campus.run(db, **args) == (0, 0)
+    assert campus.reread(db) == 1
     monkeypatch.setenv("GRADSCOUT_CAMPUS_DB", db)
     item, = collect.campus(None, {"name": "Labs", "db": ""}, "")
     assert engine.assess(item, {}, ["wildlife"], {"PhD"}, date.today(), 40, 270) or item.score < 40
@@ -73,6 +74,10 @@ def test_run_resumes_and_feeds_search(tmp_path, monkeypatch):
     ("No hay plazas de doctorado disponibles.", None),
     ("The main professional opportunities for this doctoral programme are teaching.", None),
     ("We are always looking for qualified Post-Doctoral Research Associates.", None),
+    ("Awards up to $600 to support travel opportunities for graduate students.", None),
+    ("Admisiones de posgrado", None),
+    ("I typically do not accept new graduate students without funding.", None),
+    ("The college offers scholarship opportunities for graduate students.", None),
     ("She received her PhD in 2010 and studies wildlife.", None)])
 def test_recruiting(line, state):
     found = text.recruiting([line], TODAY)
@@ -152,3 +157,18 @@ def test_redirect_stays_on_https():
     assert _Session().get_redirect_target(resp) == "https://u.edu/a/"
     resp.url = "https://u.edu/a/"
     assert _Session().get_redirect_target(resp) == "http://u.edu/a/"  # would loop; let it go
+
+
+def test_colleague_posts_count_as_openings():
+    assert text.is_opening("My colleague Ana Ruiz is recruiting a PhD student in fire ecology")
+    assert text.is_opening("Sharing for a friend", "My collaborator at UBC has a funded MSc spot on salmon")
+    assert text.is_opening("Mi colega busca estudiante de doctorado en humedales")
+    assert not text.is_opening("My colleague asked: how do I find a PhD position?")
+
+
+def test_unread_universities_are_listed(tmp_path):
+    store = campus.Store(tmp_path / "c.db")
+    store.save(("CA", "Alberta", "https://www.ualberta.ca/"), campus.scan(Web({}), ("CA", "Alberta", "https://none.ca/"), today=TODAY), TODAY)
+    rows = campus.unread(tmp_path / "c.db")
+    from gradscout import report
+    assert "site%3Aualberta.ca" in report._unread(rows)

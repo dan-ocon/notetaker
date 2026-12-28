@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 from datetime import date
 from pathlib import Path
 
@@ -40,7 +41,9 @@ def main(argv=None):
     seen = set(json.loads(seen_file.read_text())) if seen_file.exists() else set()
     for i in items:
         i.new = i.url not in seen
-    path = report.write(a.out, interests, items, coverage, data["manual"], date.today())
+    database = os.getenv("GRADSCOUT_CAMPUS_DB", "campus.db")
+    missed = campus.unread(database) if os.path.exists(database) else ()
+    path = report.write(a.out, interests, items, coverage, data["manual"], date.today(), missed)
     seen_file.write_text(json.dumps(sorted(seen | {i.url for i in items})))
     standing = sum(i.note.startswith("standing") for i in items)
     n = sum(i.kind == "opening" for i in items) - standing
