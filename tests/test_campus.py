@@ -79,6 +79,7 @@ def test_run_resumes_and_feeds_search(tmp_path, monkeypatch):
     ("We are not planning to accept new graduate students at this time.", None),
     ("Excited to welcome new Master's student Payton to our lab", None),
     ("If you are looking for a PhD position, see our jobs page.", None),
+    ("The lab is currently accepting M.S. students. Undergraduates can earn a bachelor's here too.", "active"),
     ("I am recruiting M.Sc. and Ph.D. students to join my lab.", "standing"),
     ("I typically do not accept new graduate students without funding.", None),
     ("The college offers scholarship opportunities for graduate students.", None),

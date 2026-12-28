@@ -218,7 +218,7 @@ RECRUIT = re.compile(
     rf"tesis (?:de|doctoral)|tesistas?|maestr[ií]a|mag[ií]ster|m[aá]ster|posgrado|postgrado)\b",
     re.I)
 CLOSED = re.compile(
-    r"\bnot (?:currently |presently |actively |typically )?(?:be )?(?:(?:planning|going) to|accept\b|eligible|have (?:any )?(?:funded|open|available)|accepting|recruiting|taking|looking|seeking|hiring|able to)|"
+    r"\bnot (?:currently |presently |actively |typically )?(?:be )?(?:(?:planning|going) to accept|accept\b|eligible|have (?:any )?(?:funded|open|available)|accepting|recruiting|taking|looking|seeking|hiring|able to)|"
     r"\bno (?:longer|open|available|current|vacan|new|graduate|phd)\w*[^.]{0,30}(?:position|opening|accepting|vacanc|student)|"
     r"\b(?:position|opening|studentship|vacancy)\w* (?:has|have|is|are) (?:now |been |already )*(?:filled|closed)|\bfilled\b|"
     r"\bno hay (?:plazas|vacantes|convocatorias)|\b(?:plazo|convocatoria|inscripci[oó]n\w*|postulaci[oó]n\w*)[^.]{0,25}"
@@ -272,12 +272,14 @@ def recruiting(lines, today=None):
             continue
         near = line[max(0, m.start() - 300): m.end() + 500]  # some pages are one long line
         around = " ".join([*(x[-200:] for x in lines[max(0, n - 1): n]), near, *(x[:300] for x in lines[n + 1: n + 3])])
-        if NOT_PLACE.search(near) or CLOSED.search(around) or stale(around, today) or other_job(line[:200]):
+        start = max(line.rfind(". ", 0, m.start()) + 1, 0)
+        stop = line.find(". ", m.end())
+        stop = min(m.end() + 60, stop if stop > 0 else len(line))
+        if NOT_PLACE.search(line[start:stop]) or CLOSED.search(around) or stale(around, today) or other_job(line[:200]):
             continue
         due = deadline(around, today)
         if due and due < today:
             continue
-        start = max(line.rfind(". ", 0, m.start()) + 1, 0)
         sentence = line[start: start + 220].strip()
         live = bool(due or str(next_intake(today)) in around or NOW.search(line))
         if not live and not VOICE.search(line):
