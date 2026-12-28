@@ -1,7 +1,7 @@
 """Run every source, then filter, rank and de-duplicate."""
 import json
 import re
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime
 from email.utils import parsedate_to_datetime
 from importlib.resources import files
@@ -16,7 +16,7 @@ LEAD_AGE = 550  # days since a grant started or a paper appeared
 
 
 def load_sources(extra=None):
-    data = json.loads(files(__package__).joinpath("sources.json").read_text())
+    data = json.loads(files(__package__).joinpath("data/sources.json").read_text())
     if extra:
         more = json.loads(Path(extra).read_text())
         data["sources"] += more.get("sources", [])
@@ -30,13 +30,14 @@ def load_sources(extra=None):
 def run_source(client, src, interests):
     """Return (items, status row). A failing source never stops the others."""
     items, problems = [], []
-    queries = interests if "{q}" in src.get("url", "{q}") or src["kind"] not in ("board", "page", "feed") else interests[:1]
+    fixed = src["kind"] in ("board", "page", "feed", "telegram", "campus", "pipermail", "mailbox") and "{q}" not in src.get("url", "")
+    queries = interests[:1] if fixed else interests
     for q in queries:
         try:
             items += _query(client, src, q)
         except SourceError as e:
             problems.append((e.status, str(e)))
-            if e.status in ("needs key", "disallowed", "blocked", "rate limited"):
+            if e.status in ("needs key", "needs setup", "not scanned", "disallowed", "blocked", "rate limited"):
                 break
         except Exception as e:  # a site changed shape; report it and carry on
             problems.append(("error", f"{type(e).__name__}: {e}"))
@@ -129,12 +130,16 @@ def search(client, data, interests, want=("PhD", "MS"), regions=None, leads=True
               if (leads or not s.get("lead"))
               and (not regions or s["region"] in regions or s["region"] == "world")]
     kept, coverage = [], []
-    with ThreadPoolExecutor(12) as pool:
-        for src, (items, row) in zip(chosen, pool.map(lambda s: run_source(client, s, interests), chosen)):
+    with ThreadPoolExecutor(24) as pool:
+        jobs = {pool.submit(run_source, client, s, interests): s for s in chosen}
+        for job in as_completed(jobs):
+            src, (items, row) = jobs[job], job.result()
             good = [i for i in items if assess(i, src, interests, want, today, min_score, max_age)]
             row["kept"] = len(good)
             kept += good
             coverage.append(row)
             progress(row)
+    names = [s["name"] for s in chosen]
+    coverage.sort(key=lambda r: names.index(r["source"]))
     ranked = sorted(dedupe(kept), key=lambda i: (-i.score, i.deadline or "9999"))
     return ranked, coverage

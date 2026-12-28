@@ -1,6 +1,11 @@
 """Collectors. Each takes (client, source, query) and yields Items."""
+import email
+import email.policy
+import imaplib
+import mailbox as mail
 import os
 import re
+import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote_plus, unquote, urljoin, urlsplit, urlunsplit
@@ -8,6 +13,7 @@ import xml.etree.ElementTree as ET
 
 from bs4 import BeautifulSoup
 
+from . import text
 from .net import SourceError
 
 
@@ -27,6 +33,7 @@ class Item:
     warnings: list = field(default_factory=list)
     also_on: list = field(default_factory=list)
     new: bool = True
+    note: str = ""
 
 
 def clean(html):
@@ -53,6 +60,8 @@ def board(client, src, query):
 
 def _cards(client, src, url):
     soup = BeautifulSoup(client.page(url).text, "lxml")
+    if base := soup.find("base", href=True):
+        url = urljoin(url, base["href"])
     pattern = re.compile(src["link"])
     links = {}
     for a in soup.find_all("a", href=True):
@@ -78,19 +87,34 @@ def _cards(client, src, url):
         if src.get("title_from_url"):  # EvolDir files: Place.TopicInCamelCase
             title = re.sub(r"[._-]+|(?<=[a-z])(?=[A-Z])", " ", unquote(href.rsplit("/", 1)[-1])).strip()
         title = re.sub(r"^View details\s+", "", title)
-        text = clean(str(card))[:3000]
-        posted = re.search(src["date"], text) if src.get("date") else None
+        body = clean(str(card))
+        if len(body) < len(title) + 20:  # flat page: the details follow the link as siblings
+            for sibling in card.next_siblings:
+                if getattr(sibling, "find_all", None) and (id(sibling) in matching or any(
+                        id(x) in matching for x in sibling.find_all("a"))):
+                    break
+                body += " " + clean(str(sibling))
+                if len(body) > 1500:
+                    break
+        body = body[:3000]
+        posted = re.search(src["date"], body) if src.get("date") else None
         if title:
-            yield Item(title[:250], href, src["name"], text, posted.group(0) if posted else "")
+            if src.get("open"):  # the listing shows only a digest's title
+                body = clean(client.page(href).text)[:12000]
+            yield Item(title[:250], href, src["name"], body, posted.group(0) if posted else "")
 
 
 def page(client, src, query):
     """A single page listing openings as prose, split at headings, rows or list items."""
     url = fill(src["url"], query)
-    soup = BeautifulSoup(client.page(url).text, "lxml")
-    for block in soup.select(src.get("blocks", "tr, li, article, p")):
-        text = clean(str(block))
-        if len(text) < 40 or block.find(["tr", "li", "article"]):
+    markup = client.page(url).text
+    if src.get("split"):  # old pages separate listings with a rule, not with markup
+        blocks = [BeautifulSoup(part, "lxml") for part in re.split(rf"<{src['split']}\b[^>]*>", markup, flags=re.I)]
+    else:
+        blocks = BeautifulSoup(markup, "lxml").select(src.get("blocks", "tr, li, article, p"))
+    for block in blocks:
+        words = clean(str(block))
+        if len(words) < 40 or block.find(["tr", "li", "article"]):
             continue
         posted = ""
         if src.get("id_date"):  # ecophys-jobs.org anchors end in the month posted: msu0826
@@ -100,7 +124,7 @@ def page(client, src, query):
             url = f"{url.split('#')[0]}#{anchor['id']}" if anchor else url
         a = block.find("a", href=re.compile("^http"))
         link = urljoin(url, a["href"]) if a else url
-        yield Item(text[:140], link, src["name"], text[:3000], posted)
+        yield Item(words[:140], link, src["name"], words[:3000], posted)
 
 
 def feed(client, src, query):
@@ -131,10 +155,10 @@ def telegram(client, src, query):
     for msg in soup.select(".tgme_widget_message"):
         body, when = msg.select_one(".tgme_widget_message_text"), msg.select_one("a.tgme_widget_message_date")
         if body and when:
-            text, stamp = clean(str(body)), when.find("time")
+            words, stamp = clean(str(body)), when.find("time")
             # Round-ups number many positions in one message; judge each separately.
-            entries = re.split(r"(?:^|\s)\d{1,2}\.\s+", text)[1:]
-            for entry in entries if len(entries) > 2 else [text]:
+            entries = re.split(r"(?:^|\s)\d{1,2}\.\s+", words)[1:]
+            for entry in entries if len(entries) > 2 else [words]:
                 yield Item(entry[:140], when["href"], src["name"], entry[:3000],
                            stamp.get("datetime", "") if stamp else "")
 
@@ -143,9 +167,9 @@ def bluesky(client, src, query):
     for degree in ("PhD position", "graduate student recruiting"):
         data = client.api("GET", src["url"], params={"q": f"{query} {degree}", "limit": 50, "sort": "latest"})
         for p in data.get("posts", []):
-            text, handle = p["record"].get("text", ""), p["author"]["handle"]
-            yield Item(text[:140], f"https://bsky.app/profile/{handle}/post/{p['uri'].rsplit('/', 1)[-1]}",
-                       src["name"], text, p["record"].get("createdAt", ""), org=handle)
+            words, handle = p["record"].get("text", ""), p["author"]["handle"]
+            yield Item(words[:140], f"https://bsky.app/profile/{handle}/post/{p['uri'].rsplit('/', 1)[-1]}",
+                       src["name"], words, p["record"].get("createdAt", ""), org=handle)
 
 
 def reddit(client, src, query):
@@ -189,17 +213,12 @@ def brave(client, src, query):
     if not key:
         raise SourceError("needs key", "set BRAVE_API_KEY to search lab pages, blogs, Reddit and LinkedIn")
     for template in src["queries"]:
-        q = template.replace("{q}", query).replace("{year}", str(next_intake()))
+        q = template.replace("{q}", query).replace("{year}", str(text.next_intake()))
         data = client.api("GET", src["url"], params={"q": q, "count": 20, "freshness": "py"},
                           headers={"X-Subscription-Token": key, "Accept": "application/json"})
         for r in data.get("web", {}).get("results", []):
             yield Item(clean(r["title"]), r["url"], src["name"], clean(r.get("description")),
                        r.get("page_age", ""), org=urlsplit(r["url"]).netloc)
-
-
-def next_intake(today=None):
-    today = today or date.today()
-    return today.year + (today.month >= 7)
 
 
 def inspire(client, src, query):
@@ -277,5 +296,110 @@ def gtr(client, src, query):
             break
 
 
+def campus(client, src, query):
+    """Openings found on university and lab pages by gradscout-scan."""
+    path = os.getenv("GRADSCOUT_CAMPUS_DB", src["db"])
+    if not os.path.exists(path):
+        raise SourceError("not scanned", "run gradscout-scan first to search university and lab sites")
+    since = str(date.today() - timedelta(days=60))
+    with sqlite3.connect(path) as db:
+        rows = db.execute("select url, name, country, title, quote, body, state, checked from offer where checked >= ?", (since,))
+        for url, name, country, title, quote, body, state, checked in rows.fetchall():
+            note = ("recruiting now" if state == "active" else "standing invitation, no date given") + f"; page read {checked}"
+            yield Item(f"{quote} ({title[:80]})", url, src["name"], body, org=f"{name}, {country}", note=note)
+
+
+def pipermail(client, src, query):
+    """Public Mailman 2 archives: read recent months and open messages that look like openings."""
+    root = src["url"].rstrip("/") + "/"
+    index = BeautifulSoup(client.page(root).text, "lxml")
+    months = [urljoin(root, a["href"]) for a in index.find_all("a", href=re.compile(r"thread\.html$"))]
+    opened, seen = 0, set()
+    for month in months[: src.get("months", 5)]:
+        for a in BeautifulSoup(client.page(month).text, "lxml").find_all("a", href=re.compile(r"^\d+\.html$")):
+            subject, link = clean(str(a)), urljoin(month, a["href"])
+            key = re.sub(r"^(?:\s*(?:re|rv|fwd?):|\s*\[[^\]]*\])+", "", subject, flags=re.I).strip().lower()
+            if key in seen or opened >= 45 or not (text.degrees(subject) or re.search(
+                    r"position|opportunit|student|assistantship|oferta|contrato|beca|plaza|tesis", subject, re.I)):
+                continue
+            seen.add(key)
+            opened += 1
+            page = BeautifulSoup(client.page(link).text, "lxml")
+            sent = re.search(r"\d{1,2} (?:\w{3}) .*?\d{4}|\w{3} +\d{1,2} [\d:]+ \w+ \d{4}", clean(str(page.find("i") or "")))
+            stamp = parse_mail_date(sent.group(0)) if sent else ""
+            if not stamp and (m := re.search(r"/(\d{4})-(\w+)/", month)):  # date in another language
+                stamp = parse_mail_date(f"{m[2][:3]} 1 {m[1]}")
+            yield Item(re.sub(r"^\[[^\]]*\]\s*", "", subject), link, src["name"], clean(str(page.find("pre") or page))[:3000], stamp)
+
+
+def parse_mail_date(value):
+    m = re.search(r"(\w{3}) +(\d{1,2}) .*(\d{4})", value)
+    try:
+        return str(datetime.strptime(f"{m[2]} {m[1]} {m[3]}", "%d %b %Y").date())
+    except (TypeError, ValueError):
+        return ""
+
+
+def mailbox(client, src, query):
+    """Read list email you subscribe to, from an IMAP folder (opened read-only) or an .mbox file."""
+    since = datetime.now(timezone.utc) - timedelta(days=src.get("days", 120))
+    if path := os.getenv("GRADSCOUT_MBOX"):
+        messages = _mbox(path, since)
+    else:
+        names = ("GRADSCOUT_IMAP_HOST", "GRADSCOUT_IMAP_USER", "GRADSCOUT_IMAP_PASSWORD", "GRADSCOUT_IMAP_FOLDER")
+        host, user, password, folder = map(os.getenv, names)
+        if not all((host, user, password, folder)):
+            raise SourceError("needs setup", "subscribe to the lists in EMAIL_LISTS.md, then set " + ", ".join(names))
+        messages = _imap(host, user, password, folder, since)
+    for message in messages:
+        for subject, body, sent, ident in _posts(message):
+            links = [u.rstrip(".,;)>") for u in re.findall(r"https?://[^\s<>\"']+", body)
+                     if not re.search(r"unsubscribe|listserv|mailman|safelinks|SUBED1", u)]
+            yield Item(re.sub(r"^(?:\s*(?:re|fwd?|rv):|\s*\[[^\]]*\])+\s*", "", subject, flags=re.I)[:250],
+                       links[0] if links else f"mid:{ident or subject}", src["name"], body[:3000], sent)
+
+
+def _mbox(path, since):
+    if not os.path.exists(path):
+        raise SourceError("error", f"no mail file at {path}")
+    for message in mail.mbox(path, factory=lambda f: email.message_from_binary_file(f, policy=email.policy.default)):
+        yield message
+
+
+def _imap(host, user, password, folder, since):
+    try:
+        with imaplib.IMAP4_SSL(host) as box:
+            box.login(user, password)
+            if box.select(f'"{folder}"', readonly=True)[0] != "OK":
+                raise SourceError("error", f"no mail folder named {folder!r}")
+            ids = box.search(None, "SINCE", since.strftime("%d-%b-%Y"))[1][0].split()
+            for i in ids[-1500:]:
+                data = box.fetch(i, "(BODY.PEEK[])")[1]
+                yield email.message_from_bytes(data[0][1], policy=email.policy.default)
+    except (imaplib.IMAP4.error, OSError) as e:
+        raise SourceError("error", f"mail server: {type(e).__name__}") from e
+
+
+def _posts(message):
+    """Yield each post in a message; list digests hold several."""
+    nested = [p.get_payload(0) for p in message.walk() if p.get_content_type() == "message/rfc822"]
+    for m in nested or [message]:
+        part = m.get_body(("plain", "html"))
+        try:
+            body = part.get_content() if part else ""
+        except (LookupError, UnicodeError):
+            continue
+        if part and part.get_content_type() == "text/html":
+            body = BeautifulSoup(body, "lxml").get_text("\n")
+        sent, ident = m.get("Date", "") or message.get("Date", ""), m.get("Message-ID", "")
+        pieces = [p for p in re.split(r"\n[-=_]{20,}\s*\n", body) if re.search(r"^Subject:", p, re.M)]
+        if len(pieces) > 1:
+            for n, piece in enumerate(pieces):
+                yield re.search(r"^Subject:\s*(.+)", piece, re.M)[1], clean(piece), sent, f"{ident}#{n}"
+        else:
+            yield str(m.get("Subject", "")), clean(body), sent, ident
+
+
 COLLECTORS = {f.__name__: f for f in (board, page, feed, telegram, bluesky, reddit, stackexchange, brave,
-                                      inspire, nsf, nih, scholar, gtr)}
+                                      inspire, nsf, nih, scholar, gtr, campus, pipermail,
+                                      mailbox)}

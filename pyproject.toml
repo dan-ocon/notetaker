@@ -11,9 +11,10 @@ dependencies = ["requests", "beautifulsoup4", "lxml"]
 
 [project.scripts]
 gradscout = "gradscout.cli:main"
+gradscout-scan = "gradscout.campus:main"
 
 [tool.setuptools]
-packages = ["gradscout"]
+packages = ["gradscout", "gradscout.data"]
 
 [tool.setuptools.package-data]
-gradscout = ["sources.json"]
+"gradscout.data" = ["*"]

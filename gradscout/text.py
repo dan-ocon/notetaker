@@ -1,9 +1,12 @@
-"""Interpret listing text: relevance, degree, deadline, and whether it is an opening."""
+"""Interpret listing text (English and Spanish): relevance, degree, deadline, and whether it is
+an opening."""
 import re
+import unicodedata
 from datetime import date
 
-STOP = set("a an and the of in on for to with using from by at or its into".split())
-SUFFIXES = ("ational", "ations", "ation", "ical", "ists", "ist", "ies", "ing", "ics", "ial",
+STOP = set("a an and the of in on for to with using from by at or its into "
+           "de del la las el los y e en para con por un una al".split())
+SUFFIXES = ("aciones", "acion", "ales", "icos", "icas", "ico", "ica", "ias", "ia", "ational", "ations", "ation", "ical", "ists", "ist", "ies", "ing", "ics", "ial",
             "ic", "al", "es", "y", "s", "e")
 
 
@@ -14,8 +17,34 @@ def stem(word):
     return word
 
 
+def plain(text):
+    """Lower case without accents."""
+    text = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in text if not unicodedata.combining(c)).lower()
+
+
 def tokens(text):
-    return [stem(w) for w in re.findall(r"[a-z0-9+#]+", text.lower()) if w not in STOP]
+    return [stem(w) for w in re.findall(r"[a-z0-9+#]+", plain(text)) if w not in STOP]
+
+
+# Spanish words that count as a match for an English interest. Words that already share a stem
+# (ecology/ecologia, conservation/conservacion) need no entry.
+SPANISH = {stem(k): {stem(w) for w in v.split()} for k, v in {
+    "environment": "ambiente ambiental medioambiente medioambiental", "environmental": "ambiental ambiente medioambiental",
+    "science": "ciencia ciencias", "sciences": "ciencias", "wildlife": "fauna silvestre vida",
+    "forest": "bosque bosques forestal", "forestry": "forestal bosque", "soil": "suelo suelos",
+    "water": "agua hidrico hidrologia", "freshwater": "dulceacuicola agua rios", "marine": "marino marina",
+    "ocean": "oceano oceanografia", "coastal": "costero costera litoral", "fisheries": "pesca pesquero pesquerias",
+    "fish": "peces pez", "bird": "aves ornitologia", "birds": "aves", "plant": "planta plantas vegetal",
+    "wetland": "humedal humedales", "river": "rio rios", "climate": "clima climatico", "change": "cambio",
+    "restoration": "restauracion", "biodiversity": "biodiversidad", "sustainability": "sostenibilidad sustentabilidad",
+    "resource": "recurso recursos", "resources": "recursos", "natural": "natural naturales", "management": "gestion manejo",
+    "landscape": "paisaje", "species": "especie especies", "ecosystem": "ecosistema ecosistemas",
+    "biology": "biologia", "geography": "geografia"}.items()}
+
+
+def _has(token, present):
+    return token in present or not present.isdisjoint(SPANISH.get(token, ()))
 
 
 def relevance(interests, title, body=""):
@@ -27,8 +56,8 @@ def relevance(interests, title, body=""):
         want = list(dict.fromkeys(tokens(interest)))
         if not want:
             continue
-        score = 60 * sum(t in in_all for t in want) / len(want)
-        score += 25 * sum(t in in_title for t in want) / len(want)
+        score = 60 * sum(_has(t, in_all) for t in want) / len(want)
+        score += 25 * sum(_has(t, in_title) for t in want) / len(want)
         if re.search(rf"\b{re.escape(' '.join(want))}\b", flat):
             score += 15
         best = max(best, score)
@@ -36,10 +65,10 @@ def relevance(interests, title, body=""):
 
 
 PHD = re.compile(r"\b(ph\.?\s?d\.?s?|d\.?phil|doctora(?:l|te|nd\w*)|doktorand\w*|promotion\w*stelle|"
-                 r"stipendiat\w*|promovend\w*)\b", re.I)
-MS_CASED = re.compile(r"\bM\.?S\.?c?\b|\bMsc\b|\bMRes\b|\bMPhil\b|\b[Mm]aster'?s?\b")
-GRAD = re.compile(r"\bgraduate (?:student|research|assistant|position|opportunit)\w*", re.I)
-OTHER = re.compile(r"\b(post-?\s?doc\w*|professor\w*|lecturer|faculty position|research fellow|"
+                 r"stipendiat\w*|promovend\w*|doctorad\w*|predoctoral\w*)\b", re.I)
+MS_CASED = re.compile(r"\bM\.?S\.?c?\b|\bMsc\b|\bMRes\b|\bMPhil\b|\b[Mm]aster'?s?\b|\b[Mm]aestr[ií]as?\b|\b[Mm]ag[ií]ster\b|\b[Mm]áster(?:es)?\b")
+GRAD = re.compile(r"\bgraduate (?:student|research|assistant|position|opportunit)\w*|\b(?:posgrado|postgrado|tesista)s?\b", re.I)
+OTHER = re.compile(r"\b(post?-?\s?doc\w*|professor\w*|lecturer|faculty position|research fellow|"
                    r"technician|undergraduate|head of)\b", re.I)
 
 
@@ -66,9 +95,11 @@ OFFER = re.compile(
     r"\b(?:(?:is|are|am|'m|'re) (?:currently |actively |now )?(?:recruiting|hiring|seeking|looking for|"
     r"accepting)|we have (?:an? |\w+ )?(?:open|funded|fully)|position\w* (?:is |are )?(?:available|open)|"
     r"(?:open|funded|available|new) (?:\w+[ -]){0,4}(?:position|studentship|assistantship|opening)|"
-    r"(?:ph\.?d\.?|doctoral|msc?|master'?s|graduate)(?: \w+){0,2} (?:position|studentship|opening|"
-    r"opportunit|assistantship|vacanc)\w*|(?:join|joining) (?:my|our) (?:lab|group|team)|"
-    r"(?:recruiting|hiring|seeking) (?:\w+[ -]){0,4}(?:ph\.?d|graduate|master|msc?|doctoral))", re.I)
+    r"(?:ph\.?d\.?|doctoral|m\.?sc?\.?|master'?s?|graduate)(?: \w+){0,2} (?:position|studentship|opening|"
+    r"opportunit|assistantship|vacanc|advert|scholarship|project)\w*|funded (?:ph\.?d|m\.?sc?|master)\w*|(?:join|joining) (?:my|our) (?:lab|group|team)|"
+    r"(?:recruiting|hiring|seeking) (?:\w+[ -]){0,4}(?:ph\.?d|graduate|master|msc?|doctoral)|"
+    r"(?:se busca|buscamos|se ofrece|ofrecemos|oferta|convoca|contrato|beca|plaza|vacante)\w*(?: [^\s.]+){0,8} "
+    r"(?:doctora\w+|predoctoral\w*|maestr[ií]a|m[aá]ster|mag[ií]ster|tesis|tesista|posgrado|postgrado))", re.I)
 ADVICE = re.compile(
     r"(\?\s*$|^\s*(?:how|what|why|should|is it|am i|can i|do i|does|has anyone|where|when|which)\b|"
     r"\b(?:profile review|chance me|my chances|got (?:accepted|rejected|in)|advice|tips|rejection|"
@@ -86,7 +117,10 @@ MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct no
 _M = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
 DATE = re.compile(rf"(\d{{4}})-(\d\d)-(\d\d)|(\d{{1,2}})(?:st|nd|rd|th)?\s+{_M},?\s+(\d{{4}})|"
                   rf"{_M}\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})", re.I)
-CUE = re.compile(r"deadline|closing|closes|clos(?:e|ing) date|apply by|applications? (?:are )?due|expires", re.I)
+CUE = re.compile(r"deadline|closing|closes|clos(?:e|ing) date|apply by|applications? (?:are )?due|expires|fecha limite|plazo|hasta el|cierre|vence", re.I)
+LEADING = re.compile(rf"{_M}\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s*(\d{{4}})?\s+(?:application\s+)?deadline", re.I)
+MESES = dict(zip("ene feb mar abr may jun jul ago sep oct nov dic".split(), MONTHS))
+FECHA = re.compile(rf"(\d{{1,2}}) de ({'|'.join(MESES)})[a-z]*(?: del? (\d{{4}}))?")
 
 
 def _date(m):
@@ -109,6 +143,8 @@ def deadline(text, today=None):
     """Latest date shortly after a deadline cue. A date with no year gets the nearest one
     that is at most two months past."""
     today = today or date.today()
+    text = FECHA.sub(lambda m: f"{m[1]} {MESES[m[2]]} {m[3] or ''}", plain(text))
+    text = LEADING.sub(lambda m: f"deadline {m[2]} {m[1]} {m[3] or ''};", text)  # "Nov 1 deadline"
     found = []
     for cue in CUE.finditer(text):
         m = DATE.search(text[cue.end(): cue.end() + 70])
@@ -149,3 +185,76 @@ def warnings(text):
     if re.search(r"[\w.+-]+@(?:gmail|outlook|hotmail|yahoo)\.", text, re.I):
         out.append("personal email address; verify on the university site")
     return out
+
+
+# Openings on university and lab pages, which are prose rather than listings.
+_DEG = (r"(?:ph\.?\s?d\.?s?|doctoral|doctorate|m\.?\s?sc?\.?|master'?s?|graduate (?:research )?(?:student|assistant|position)\w*|"
+        r"postgraduate|hdr|doctorad\w+|predoctoral\w*|doctorand\w+|maestr[ií]a|m[aá]ster|mag[ií]ster|tesistas?|"
+        r"tesis (?:de|doctoral)|posgrado|postgrado)")
+_PLACE = r"(?!\s+(?:degrees?|programme|studies|level|education|committee|dissertation|thes[ei]s|research associate))"
+RECRUIT = re.compile(
+    rf"(?<![\w-])(?:recruit(?:ing|s)?|seek(?:ing|s)?|look(?:ing|s)? for|hiring|accept(?:ing|s)?|"
+    rf"welcom(?:e|es|ing) (?:applications|inquiries|enquiries|prospective|motivated|new|expressions)|"
+    rf"invit(?:e|es|ing) applications|search(?:ing|es) for|positions? (?:is |are )?(?:currently |now )?(?:available|open) for|"
+    rf"openings? for|opportunit(?:y|ies) for|busca(?:mos|n|ndo)?|se ofrecen?|ofrecemos|convocan?|seleccionar\w*|"
+    rf"interesad[oa]s en (?:hacer|realizar))\b[^.!?]{{0,110}}?(?<![\w-]){_DEG}(?!\w){_PLACE}|"
+    rf"(?<![\w-]){_DEG}(?!\w){_PLACE}[^.!?]{{0,60}}?\b(?:position|opening|studentship|assistantship|scholarship|project|vacanc|opportunit)\w*"
+    rf"[^.!?]{{0,50}}?\b(?:available|open|funded|offered|apply)\b|"
+    rf"\b(?:funded|open|available) (?:[\w&/-]+ ){{0,4}}?(?<![\w-]){_DEG}(?!\w){_PLACE}[^.!?]{{0,30}}?\b(?:position|opening|studentship|assistantship|"
+    rf"scholarship|project|opportunit)\w*|"
+    rf"\b(?:contrato|beca|plaza|vacante|convocatoria|postulaci[oó]n|inscripci[oó]n|admisi[oó]n)\w*[^.!?]{{0,70}}?\b{_DEG}(?!\w)",
+    re.I)
+CLOSED = re.compile(
+    r"\bnot (?:currently |presently |actively )?(?:be )?(?:accepting|recruiting|taking|looking|seeking|hiring|able to)|"
+    r"\bno (?:longer|open|available|current|vacan|new|graduate|phd)\w*[^.]{0,30}(?:position|opening|accepting|vacanc|student)|"
+    r"\b(?:position|opening|studentship|vacancy)\w* (?:has|have|is|are) (?:now |been |already )*(?:filled|closed)|\bfilled\b|"
+    r"\bno hay (?:plazas|vacantes|convocatorias)|\b(?:plazo|convocatoria|inscripci[oó]n\w*|postulaci[oó]n\w*)[^.]{0,25}"
+    r"(?:cerrad|finalizad|vencid|concluid)", re.I)
+NOW = re.compile(r"\b(?:currently|now|actively|immediate|fully[- ]funded|funded|stipend|deadline|apply by|"
+                 r"fecha l[ií]mite|plazo|abierta|actualmente|financiad[ao])\b", re.I)
+
+
+def next_intake(today=None):
+    today = today or date.today()
+    return today.year + (today.month >= 7)
+
+
+def stale(text, today=None):
+    """True if every year mentioned belongs to an intake that has gone."""
+    today = today or date.today()
+    years = {int(y) for y in re.findall(r"\b(20[012]\d)\b", text)}
+    if not years or max(years) > today.year:
+        return False
+    if max(years) < today.year:
+        return True
+    return today.month >= 9 and bool(re.search(
+        rf"\b(?:fall|autumn|spring|summer|start\w*|begin\w*|admission\w*|entry|convocatoria|ingreso|semestre|curso|otoño)"
+        rf"\b[^.]{{0,40}}{today.year}", text, re.I))
+
+
+def recruiting(lines, today=None):
+    """Find recruiting statements in a page's lines of text.
+
+    Returns (first statement, surrounding text, "active" or "standing"), or None. Active means the
+    wording is current: a coming intake year, a live deadline, or words such as "currently".
+    """
+    today = today or date.today()
+    hits = []
+    for n, line in enumerate(lines):
+        m = RECRUIT.search(line)
+        if not m:
+            continue
+        around = " ".join(lines[max(0, n - 1): n + 3])[:900]
+        if CLOSED.search(around) or stale(around, today) or other_job(line[:200]):
+            continue
+        due = deadline(around, today)
+        if due and due < today:
+            continue
+        start = max(line.rfind(". ", 0, m.start()) + 1, 0)
+        sentence = line[start: start + 220].strip()
+        live = bool(due or str(next_intake(today)) in around or NOW.search(line))
+        hits.append((live, sentence, around))
+    if not hits:
+        return None
+    hits.sort(key=lambda h: not h[0])
+    return hits[0][1], " ".join(dict.fromkeys(h[2] for h in hits[:4]))[:2000], "active" if hits[0][0] else "standing"

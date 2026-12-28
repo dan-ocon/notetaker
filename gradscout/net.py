@@ -1,4 +1,5 @@
 """Polite HTTP: per-host delay, robots.txt for pages and feeds, clear failures."""
+import re
 import threading
 import time
 from urllib import robotparser
@@ -11,6 +12,14 @@ CHALLENGES = ("just a moment...", "verify you are human", "cf-challenge", "captc
               "enable javascript and cookies to continue")
 
 
+def _is_utf8(body):
+    try:
+        body[:200_000].decode("utf-8")
+    except UnicodeDecodeError as e:
+        return e.start > 199_990 or e.reason == "unexpected end of data"
+    return True
+
+
 class SourceError(Exception):
     """A source could not be searched. `status` is what the coverage table shows."""
 
@@ -19,9 +28,21 @@ class SourceError(Exception):
         self.status = status
 
 
+class _Session(requests.Session):
+    """Follow a redirect from https to http on the same host over https instead."""
+
+    def get_redirect_target(self, resp):
+        target = super().get_redirect_target(resp)
+        if target and target.startswith("http://") and resp.url.startswith("https://"):
+            secure = "https://" + target[7:]
+            if urlsplit(secure).netloc == urlsplit(resp.url).netloc and secure != resp.url:
+                return secure
+        return target
+
+
 class Client:
-    def __init__(self, delay=1.5, timeout=25):
-        self.delay, self.timeout = delay, timeout
+    def __init__(self, delay=1.5, timeout=25, max_bytes=20_000_000):
+        self.delay, self.timeout, self.max_bytes = delay, timeout, max_bytes
         self._robots, self._last, self._locks = {}, {}, {}
         self._guard = threading.Lock()
 
@@ -33,17 +54,45 @@ class Client:
         host = urlsplit(url).netloc
         headers = {"User-Agent": AGENT, **kw.pop("headers", {})}
         with self._lock(host):
-            wait = self._last.get(host, 0) + self.delay - time.monotonic()
+            wait = self._last.get(host, 0) + max(self.delay, self._crawl_delay(host)) - time.monotonic()
             if wait > 0:
                 time.sleep(wait)
             try:
-                return requests.request(method, url, headers=headers, timeout=self.timeout, **kw)
+                with _Session() as session:
+                    return self._read(session.request(method, url, headers=headers, timeout=self.timeout, stream=True, **kw))
             except requests.exceptions.ProxyError as e:
                 raise SourceError("blocked", f"network policy or proxy refused {host}") from e
+            except requests.exceptions.SSLError as e:
+                raise SourceError("error", f"{host} has an invalid security certificate") from e
             except requests.RequestException as e:
                 raise SourceError("error", f"{type(e).__name__} contacting {host}") from e
             finally:
                 self._last[host] = time.monotonic()
+
+    def _read(self, r):
+        """Read at most max_bytes of text; skip the body of images, PDFs and the like."""
+        with r:
+            kind = r.headers.get("Content-Type", "text/html").lower()
+            body = b""
+            if re.search(r"text|xml|json|html", kind):
+                for chunk in r.iter_content(65536):
+                    body += chunk
+                    if len(body) > self.max_bytes:
+                        break
+            r._content = body
+        if "charset" not in kind and body:  # requests would assume Latin-1 and garble accents
+            r.encoding = "utf-8" if _is_utf8(body) else r.apparent_encoding
+        return r
+
+    def _crawl_delay(self, host):
+        rules = self._robots.get(f"https://{host}") or self._robots.get(f"http://{host}")
+        return min(float(rules.crawl_delay(AGENT) or 0), 30) if rules else 0
+
+    def sitemaps(self, url):
+        parts = urlsplit(url)
+        root = f"{parts.scheme}://{parts.netloc}"
+        rules = self._robots.get(root)
+        return (rules.site_maps() if rules else None) or [root + "/sitemap.xml"]
 
     def _allowed(self, url):
         parts = urlsplit(url)

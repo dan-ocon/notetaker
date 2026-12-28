@@ -25,19 +25,20 @@ document.getElementById('n').textContent=n+' shown'};f.onsubmit=e=>e.preventDefa
 
 def _card(i):
     e = escape
-    url = i.url if i.url.startswith(("http://", "https://")) else "#"
-    facts = [i.org, " / ".join(i.degrees), f"deadline {i.deadline}" if i.deadline else
+    url = i.url if i.url.startswith(("http://", "https://")) else ""  # e.g. a mail message with no link
+    link = (f'<a href="{e(url)}" rel="noopener noreferrer">{e(i.title)}</a>' if url else e(i.title))
+    facts = [i.org, i.note, " / ".join(i.degrees), f"deadline {i.deadline}" if i.deadline else
              ("deadline not found" if i.kind == "opening" else ""), i.funding,
              f"{'started/published' if i.kind == 'lead' else 'posted'} {i.posted}" if i.posted else "",
              f"match {i.score}", "via " + ", ".join([i.source, *i.also_on]), "NEW" if i.new else ""]
     warn = f'<p class="w">Check: {e("; ".join(i.warnings))}</p>' if i.warnings else ""
-    return (f'<article data-d="{e(" ".join(i.degrees))}" data-n="{int(i.new)}"><h3><a href="{e(url)}" '
-            f'rel="noopener noreferrer">{e(i.title)}</a></h3><p class="m">{e(" · ".join(filter(None, facts)))}</p>'
+    return (f'<article data-d="{e(" ".join(i.degrees))}" data-n="{int(i.new)}"><h3>{link}'
+            f'</h3><p class="m">{e(" · ".join(filter(None, facts)))}</p>'
             f'<p>{e(i.text[:320])}</p>{warn}</article>')
 
 
 def _self_search(row):
-    if row["status"] in ("ok", "partial", "needs key") or not row.get("link", "").startswith("http"):
+    if row["status"] in ("ok", "partial", "needs key", "needs setup", "not scanned") or not row.get("link", "").startswith("http"):
         return ""
     return f' <a href="{escape(row["link"])}" rel="noopener noreferrer">open it yourself</a>'
 
@@ -45,7 +46,8 @@ def _self_search(row):
 def write(outdir, interests, items, coverage, manual, today):
     out = Path(outdir)
     out.mkdir(parents=True, exist_ok=True)
-    openings = [i for i in items if i.kind == "opening"]
+    standing = [i for i in items if i.note.startswith("standing")]
+    openings = [i for i in items if i.kind == "opening" and i not in standing]
     close = [i for i in openings if i.score >= CLOSE]
     leads = [i for i in items if i.kind == "lead"]
     links = [(m["name"], fill(m["url"], q), q if "{q}" in m["url"] else "")
@@ -60,6 +62,8 @@ def write(outdir, interests, items, coverage, manual, today):
 <h2>Close matches ({len(close)})</h2>{"".join(map(_card, close)) or "<p>None found. Check source coverage below.</p>"}
 <h2>Broader matches ({len(openings) - len(close)})</h2><p>These match only part of your interest.</p>
 {"".join(_card(i) for i in openings if i.score < CLOSE)}
+<h2>Labs that welcome students ({len(standing)})</h2><p>These university pages invite graduate students but give no date or
+specific position. Ask whether there is a place and funding.</p>{"".join(map(_card, standing))}
 <h2>People to contact ({len(leads)})</h2><p>These researchers have recent grants or papers on your topic. They have not
 advertised an opening; check their lab page before writing.</p>{"".join(map(_card, leads))}
 <h2>Search these yourself</h2><p>These sites are not searched automatically.</p><ul>
@@ -71,7 +75,7 @@ advertised an opening; check their lab page before writing.</p>{"".join(map(_car
     rows = [asdict(i) for i in items]
     (out / "results.json").write_text(json.dumps({"interests": interests, "date": str(today), "items": rows,
                                                   "coverage": coverage}, indent=1, ensure_ascii=False), encoding="utf-8")
-    cols = ["kind", "score", "title", "org", "degrees", "deadline", "funding", "posted", "source", "url", "new", "warnings"]
+    cols = ["kind", "score", "title", "org", "degrees", "deadline", "funding", "posted", "note", "source", "url", "new", "warnings"]
     with open(out / "results.csv", "w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
         w.writerow(cols)

@@ -1,21 +1,43 @@
 # gradscout
 
-Give it a research interest. It searches job boards, field-specific lists, social channels and grant
-databases for PhD and master's openings, then writes a ranked report.
+Searches job boards, university and lab websites, email lists, social channels and grant databases for PhD and
+master's openings, then writes a ranked report. With no interest given, it searches conservation and environmental
+science. It reads English and Spanish.
 
 ```
 pip install .
-gradscout "microbial ecology" "soil carbon"
-gradscout "robot learning" --degree phd --region europe
+gradscout-scan --minutes 120      # visit university and lab sites; rerun to continue where it stopped
+gradscout                         # search everything and write the report
+gradscout "stream restoration" "amphibians" --degree ms
 ```
 
 Results go to `results/`: `report.html` (filterable), `results.csv` and `results.json`. Later runs mark new items.
-Use two- or three-word interests: most boards require every word to match.
+Use short interests: most boards require every word to match.
+
+## University and lab sites
+
+`gradscout-scan` works through 4,178 universities and research institutes: 3,294 in English-speaking countries and 884
+in Spain, Latin America and Equatorial Guinea. On each site it finds the environmental departments, follows them to
+faculty and lab pages (including lab sites hosted elsewhere), and keeps pages that say they are recruiting. Pages about
+past years, filled positions and closed calls are dropped.
+
+It stores progress in `campus.db`, spreads work across countries, and rescans a site after 21 days. Useful options:
+`--country ES --country MX` (or `ENGLISH`, `SPANISH`), `--pages` for depth, `--workers` for speed.
+
+The list is `gradscout/data/universities.csv`. The US part comes from the federal IPEDS 2024 data; the rest is a
+community list (npm package `universities`, MIT licence) and has some outdated addresses. Seminaries, community
+colleges and similar are left out, as are India, Pakistan and the Philippines.
+
+## Email lists
+
+See [EMAIL_LISTS.md](EMAIL_LISTS.md) for lists searched automatically, lists worth joining, and how to let the program
+read the ones you join.
 
 ## What it separates
 
 - **Advertised openings.** Past deadlines, old posts, postdocs and faculty jobs are removed.
   On Reddit, Stack Exchange, blogs and social channels, requests for application advice are removed too.
+- **Labs that welcome students.** University pages with an open invitation but no date or specific place.
 - **People to contact.** Many places are never advertised, so it lists researchers with recent grants or papers
   on the topic. These people have **not** said they are recruiting.
 - **Source coverage.** Every run shows which sources worked, failed or refused automated access.
@@ -32,7 +54,7 @@ Use two- or three-word interests: most boards require every word to match.
 
 ## Adding sources
 
-Pass `--sources mine.json`, using the same shape as `gradscout/sources.json`. Most listing sites need only a
+Pass `--sources mine.json`, using the same shape as `gradscout/data/sources.json`. Most listing sites need only a
 search URL and a pattern for job links:
 
 ```json
@@ -40,7 +62,8 @@ search URL and a pattern for job links:
   "url": "https://example.edu/jobs?q={q}", "link": "/jobs/\\d+"}]}
 ```
 
-`kind` can also be `feed` (RSS or Atom), `page` (one page of prose listings) or `telegram`.
+`kind` can also be `feed` (RSS or Atom), `page` (one page of prose listings), `pipermail` (public Mailman archive)
+or `telegram`.
 
 ## Limits
 
