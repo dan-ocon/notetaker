@@ -16,21 +16,28 @@ Use short interests: most boards require every word to match.
 
 ## University and lab sites
 
-`gradscout-scan` works through 4,178 universities and research institutes: 3,294 in English-speaking countries and 884
-in Spain, Latin America and Equatorial Guinea. On each site it finds the environmental departments, follows them to
-faculty and lab pages (including lab sites hosted elsewhere), and keeps pages that say they are recruiting. Pages about
-past years, filled positions and closed calls are dropped.
+`gradscout-scan` works through 6,598 universities and environmental research institutes in the main English-speaking
+countries, English-speaking Africa and the Caribbean, Spain, Latin America and Equatorial Guinea. On each site it finds
+the environmental departments, follows them to faculty and lab pages (including lab sites hosted elsewhere), and keeps
+pages that say they are recruiting. Pages about past years, filled positions and closed calls are dropped.
 
-It stores progress in `campus.db`, spreads work across countries, and rescans a site after 21 days. Useful options:
-`--country ES --country MX` (or `ENGLISH`, `SPANISH`), `--pages` for depth, and `--part 1/4` to `--part 4/4` to run four
-scans side by side. `--reread` judges the saved pages again without visiting any site.
+It stores progress in `campus.db`, spreads work across countries, and rescans a site after 21 days. The first full scan
+took about an hour on four processor cores, run as four parts:
+
+```
+for i in 1 2 3 4; do gradscout-scan --minutes 180 --part $i/4 & done; wait
+```
+
+Other options: `--country ES --country MX` (or `ENGLISH`, `SPANISH`), `--pages` for depth, `--retry` to revisit sites that
+failed to load, and `--reread` to judge the saved pages again without visiting any site.
 
 Many universities refuse automated visits. The program does not work around that; the report lists each one with a
 web search limited to its site.
 
-The list is `gradscout/data/universities.csv`. The US part comes from the federal IPEDS 2024 data; the rest is a
-community list (npm package `universities`, MIT licence) and has some outdated addresses. Seminaries, community
-colleges and similar are left out, as are India, Pakistan and the Philippines.
+The list is `gradscout/data/universities.csv`. US universities come from the federal IPEDS 2024 data; the rest comes from
+[ROR](https://ror.org), a public registry of research organisations (CC0), and the npm package `universities` (MIT).
+Seminaries, community colleges and similar are left out, as are India, Pakistan and the Philippines.
+`departments.txt` holds direct links to well-known conservation departments.
 
 ## Email lists
 

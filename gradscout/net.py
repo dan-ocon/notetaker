@@ -75,9 +75,10 @@ class Client:
             kind = r.headers.get("Content-Type", "text/html").lower()
             body = b""
             if re.search(r"text|xml|json|html", kind):
+                give_up = time.monotonic() + 2 * self.timeout
                 for chunk in r.iter_content(65536):
                     body += chunk
-                    if len(body) > self.max_bytes:
+                    if len(body) > self.max_bytes or time.monotonic() > give_up:  # some servers trickle for ever
                         break
             r._content = body
         if "charset" not in kind and body:  # requests would assume Latin-1 and garble accents

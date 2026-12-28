@@ -296,6 +296,11 @@ def gtr(client, src, query):
             break
 
 
+def site(url):
+    from .campus import base_domain  # campus imports nothing from here
+    return base_domain(urlsplit(url).netloc)
+
+
 def campus(client, src, query):
     """Openings found on university and lab pages by gradscout-scan."""
     path = os.getenv("GRADSCOUT_CAMPUS_DB", src["db"])
@@ -303,10 +308,11 @@ def campus(client, src, query):
         raise SourceError("not scanned", "run gradscout-scan first to search university and lab sites")
     since = str(date.today() - timedelta(days=60))
     with sqlite3.connect(path) as db:
-        rows = db.execute("select url, name, country, title, quote, body, state, checked from offer where checked >= ?", (since,))
-        for url, name, country, title, quote, body, state, checked in rows.fetchall():
+        rows = db.execute("select url, uni, name, country, title, quote, body, state, checked from offer where checked >= ?", (since,))
+        for url, uni, name, country, title, quote, body, state, checked in rows.fetchall():
             note = ("recruiting now" if state == "active" else "standing invitation, no date given") + f"; page read {checked}"
-            yield Item(f"{quote} ({title[:80]})", url, src["name"], body, org=f"{name}, {country}", note=note)
+            yield Item(f"{quote} ({title[:80]})", url, src["name"], body, note=note,
+                       org=f"{name}, {country}" if site(url) == site(uni) else f"linked from {name}, {country}")
 
 
 def pipermail(client, src, query):

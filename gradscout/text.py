@@ -194,20 +194,31 @@ _DEG = (r"(?:ph\.?\s?d\.?s?|doctoral|doctorate|m\.?\s?sc?\.?|master'?s?|graduate
         r"postgraduate|hdr|doctorad\w+|predoctoral\w*|doctorand\w+|maestr[ií]a|m[aá]ster|mag[ií]ster|tesistas?|"
         r"tesis (?:de|doctoral)|posgrado|postgrado)")
 _PLACE = r"(?!\s+(?:degrees?|programme|studies|level|education|committee|dissertation|thes[ei]s|research associate))"
+_WHO = (r"(?:students?|candidates?|applicants?|researchers?|assistants?|positions?|studentships?|assistantships?|projects?|"
+        r"openings?|opportunit\w+|estudiantes?|candidat[oa]s?|tesistas?|becari[oa]s?)")
+_VERB = (r"(?:recruit(?:ing|s)?|seek(?:ing|s)?|look(?:ing|s)? for|hiring|accepting|taking on|search(?:ing|es) for|"
+         r"accepts? (?:applications|new|graduate|phd|ms)|positions? (?:is |are )?(?:currently |now )?(?:available|open) for|"
+         r"openings? for|invit(?:e|es|ing) applications (?:for|from)|"
+         r"welcom(?:e|es|ing) (?:applications|inquiries|enquiries|prospective|motivated|new|expressions)|"
+         r"busca(?:mos|n|ndo)?|se ofrecen?|ofrecemos|seleccionar\w*|interesad[oa]s en (?:hacer|realizar))")
+# Students who are themselves looking are not a lab that is.
+_NOT_SEEKERS = "".join(rf"(?<!{w} )" for w in (
+    "students", "student", "you", "you are", "you're", "those", "candidates", "applicants", "anyone", "individuals", "graduates",
+    "who are", "professionals", "people", "are you", "degree", "if you are", "be", "of"))
 RECRUIT = re.compile(
-    rf"(?<![\w-])(?:recruit(?:ing|s)?|seek(?:ing|s)?|look(?:ing|s)? for|hiring|accepting|accepts? (?:applications|new|graduate|phd|ms)|"
-    rf"welcom(?:e|es|ing) (?:applications|inquiries|enquiries|prospective|motivated|new|expressions)|"
-    rf"invit(?:e|es|ing) applications|search(?:ing|es) for|positions? (?:is |are )?(?:currently |now )?(?:available|open) for|"
-    rf"openings? for|opportunit(?:y|ies) for|busca(?:mos|n|ndo)?|se ofrecen?|ofrecemos|convocan?|seleccionar\w*|"
-    rf"interesad[oa]s en (?:hacer|realizar))\b[^.!?]{{0,110}}?(?<![\w-]){_DEG}(?!\w){_PLACE}|"
-    rf"(?<![\w-]){_DEG}(?!\w){_PLACE}[^.!?]{{0,60}}?\b(?:position|opening|studentship|assistantship|scholarship|project|vacanc|opportunit)\w*"
-    rf"[^.!?]{{0,50}}?\b(?:available|open|funded|offered|apply)\b|"
-    rf"\b(?:funded|open|available) (?:[\w&/-]+ ){{0,4}}?(?<![\w-]){_DEG}(?!\w){_PLACE}[^.!?]{{0,30}}?\b(?:position|opening|studentship|assistantship|"
-    rf"scholarship|project|opportunit)\w*|"
-    rf"\b(?:contrato|beca|plaza|vacante|convocatoria)\w*[^.!?]{{0,70}}?\b{_DEG}(?!\w)",
+    # "I am recruiting a PhD student", "invites applications for two MSc positions", "buscamos tesista"
+    rf"(?<![\w-]){_NOT_SEEKERS}{_VERB}\b[^.!?]{{0,90}}?(?<![\w-]){_DEG}(?!\w){_PLACE}(?:[^.!?]{{0,45}}?\b{_WHO}\b)?|"
+    # "PhD positions are available", "MS assistantship open"
+    rf"(?<![\w-]){_DEG}(?!\w){_PLACE}[^.!?]{{0,40}}?\b(?:positions?|openings?|studentships?|assistantships?|projects?|vacanc\w+|"
+    rf"opportunit\w+)\b[^.!?]{{0,30}}?\b(?:available|open|advertised|vacant|for (?:fall|autumn|spring|summer|20\d\d))\b|"
+    # "fully funded PhD position", "funded MSc project"
+    rf"\b(?:funded|open|available) (?:[\w&/-]+ ){{0,4}}?(?<![\w-]){_DEG}(?!\w){_PLACE}[^.!?]{{0,30}}?\b(?:positions?|openings?|"
+    rf"studentships?|assistantships?|projects?|opportunit\w+)\b|"
+    rf"\b(?:contratos?|becas?|plazas?|vacantes?|ofertas?|convocatorias?)\b[^.!?]{{0,50}}?\b(?:predoctoral\w*|doctora(?:do|l|nd\w+)|"
+    rf"tesis (?:de|doctoral)|tesistas?|maestr[ií]a|mag[ií]ster|m[aá]ster|posgrado|postgrado)\b",
     re.I)
 CLOSED = re.compile(
-    r"\bnot (?:currently |presently |actively )?(?:be )?(?:accepting|recruiting|taking|looking|seeking|hiring|able to)|"
+    r"\bnot (?:currently |presently |actively |typically )?(?:be )?(?:(?:planning|going) to|accept\b|eligible|have (?:any )?(?:funded|open|available)|accepting|recruiting|taking|looking|seeking|hiring|able to)|"
     r"\bno (?:longer|open|available|current|vacan|new|graduate|phd)\w*[^.]{0,30}(?:position|opening|accepting|vacanc|student)|"
     r"\b(?:position|opening|studentship|vacancy)\w* (?:has|have|is|are) (?:now |been |already )*(?:filled|closed)|\bfilled\b|"
     r"\bno hay (?:plazas|vacantes|convocatorias)|\b(?:plazo|convocatoria|inscripci[oó]n\w*|postulaci[oó]n\w*)[^.]{0,25}"
@@ -219,7 +230,9 @@ NOT_PLACE = re.compile(
     r"already enrolled|estudiantes regulares|career opportunit|job opportunit|professional opportunit|post opportunit|"
     r"undergraduate research (?:assist|opportun)|movilidad|egresad|scholarship opportunit|underrepresented|under-represented|"
     r"students are (?:funded|supported)|visit the following|making a gift|typically do not|funding opportunit|"
-    r"opportunities for (?:current |all |our )?(?:graduate |phd )?students(?: to|:)|while working as|as a graduate student)", re.I)
+    r"opportunities for (?:current |all |our )?(?:graduate |phd )?students(?: to|:)|(?:excited|happy|pleased|delighted) to welcome|welcome new [^.:]{0,30}students?:|while working as|as a graduate student|scholarships? for|taught|"
+    r"switzer|internship|honou?r society|study abroad|double degree|dual degree|bachelor'?s?|continuing education|"
+    r"teaching (?:opportunit|assistantships? are)|counsel|licenciatura|high school)", re.I)
 # An undated invitation counts only in a lab's own voice, or as a plain heading.
 VOICE = re.compile(r"\b(?:i|i'm|we|we're|my|our|lab|group|busco|buscamos|nuestro|laboratorio|grupo|se busca)\b|"
                    r"positions? available|open(?:ings)? (?:positions?|ph|ms|grad|for)|position description", re.I)
@@ -257,8 +270,9 @@ def recruiting(lines, today=None):
         m = RECRUIT.search(line)
         if not m:
             continue
-        around = " ".join(lines[max(0, n - 1): n + 3])[:900]
-        if NOT_PLACE.search(line) or CLOSED.search(around) or stale(around, today) or other_job(line[:200]):
+        near = line[max(0, m.start() - 300): m.end() + 500]  # some pages are one long line
+        around = " ".join([*(x[-200:] for x in lines[max(0, n - 1): n]), near, *(x[:300] for x in lines[n + 1: n + 3])])
+        if NOT_PLACE.search(near) or CLOSED.search(around) or stale(around, today) or other_job(line[:200]):
             continue
         due = deadline(around, today)
         if due and due < today:

@@ -173,9 +173,11 @@ class Store:
         with self.lock:
             return self.db.execute("select url, topical from page where uni=?", (uni_url,)).fetchall()
 
-    def checked(self):
+    def checked(self, retry=False):
+        """When each site was last scanned; with retry, sites that failed to load do not count."""
+        failed = " where not (pages = 0 and status = 'error')" if retry else ""
         with self.lock:
-            return dict(self.db.execute("select url, checked from uni"))
+            return dict(self.db.execute("select url, checked from uni" + failed))
 
     def save(self, uni, result, today):
         country, name, url = uni
@@ -369,7 +371,9 @@ def departments(uni_url):
 def unread(path):
     """Universities the last scan could not read: (country, name, url, reason)."""
     with sqlite3.connect(path) as db:
-        return db.execute("select country, name, url, detail from uni where pages = 0 order by country, name").fetchall()
+        rows = db.execute("select country, name, url, detail from uni where pages = 0 order by country, name").fetchall()
+    listed = {u[2] for u in universities()}
+    return [r for r in rows if r[2] in listed]
 
 
 def universities(countries=None):
@@ -381,12 +385,12 @@ LIKELY = re.compile(r"universi|state|polytechnic|politecnic|institut|A&M|environ
 
 
 def run(path="campus.db", minutes=60, countries=None, pages=30, workers=40, client=None, every=21, today=None,
-        limit=None, part=(1, 1), progress=print):
+        limit=None, part=(1, 1), retry=False, progress=print):
     """Scan universities not checked in the last `every` days, never-checked ones first."""
     today = today or date.today()
     store = Store(path)
-    client = client or Client(delay=1.0, timeout=12, max_bytes=2_500_000)
-    done = store.checked()
+    client = client or Client(delay=1.0, timeout=30 if retry else 12, max_bytes=2_500_000)
+    done = store.checked(retry)
     fresh = str(today - timedelta(days=every))
     due = [u for u in universities(countries) if done.get(u[2], "") < fresh]
     # Spread countries evenly, so a scan that is cut short still covers every one of them.
@@ -436,6 +440,7 @@ def main(argv=None):
     p.add_argument("--part", default="1/1", metavar="N/M", help="take share N of M, to run M scans side by side")
     p.add_argument("--every", type=int, default=21, help="rescan a site after this many days (default 21)")
     p.add_argument("--db", default="campus.db")
+    p.add_argument("--retry", action="store_true", help="also revisit sites that failed to load, more patiently")
     p.add_argument("--reread", action="store_true", help="judge saved pages again without visiting any site")
     a = p.parse_args(argv)
     if a.reread:
@@ -449,7 +454,7 @@ def main(argv=None):
     share = tuple(int(x) for x in a.part.split("/"))
     if len(share) != 2 or not 1 <= share[0] <= share[1]:
         p.error("--part must look like 1/4")
-    run(a.db, a.minutes, countries, a.pages, a.workers, every=a.every, part=share)
+    run(a.db, a.minutes, countries, a.pages, a.workers, every=a.every, part=share, retry=a.retry)
     return 0
 
 

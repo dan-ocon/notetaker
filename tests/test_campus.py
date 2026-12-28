@@ -56,7 +56,7 @@ def test_run_resumes_and_feeds_search(tmp_path, monkeypatch):
     monkeypatch.setenv("GRADSCOUT_CAMPUS_DB", db)
     item, = collect.campus(None, {"name": "Labs", "db": ""}, "")
     assert engine.assess(item, {}, ["wildlife"], {"PhD"}, date.today(), 40, 270) or item.score < 40
-    assert "PhD" in item.title and item.org == "Uni, US" and "recruiting now" in item.note
+    assert "PhD" in item.title and item.org == "linked from Uni, US" and "recruiting now" in item.note
 
 
 @pytest.mark.parametrize("line,state", [
@@ -76,6 +76,10 @@ def test_run_resumes_and_feeds_search(tmp_path, monkeypatch):
     ("We are always looking for qualified Post-Doctoral Research Associates.", None),
     ("Awards up to $600 to support travel opportunities for graduate students.", None),
     ("Admisiones de posgrado", None),
+    ("We are not planning to accept new graduate students at this time.", None),
+    ("Excited to welcome new Master's student Payton to our lab", None),
+    ("If you are looking for a PhD position, see our jobs page.", None),
+    ("I am recruiting M.Sc. and Ph.D. students to join my lab.", "standing"),
     ("I typically do not accept new graduate students without funding.", None),
     ("The college offers scholarship opportunities for graduate students.", None),
     ("She received her PhD in 2010 and studies wildlife.", None)])
@@ -166,9 +170,10 @@ def test_colleague_posts_count_as_openings():
     assert not text.is_opening("My colleague asked: how do I find a PhD position?")
 
 
-def test_unread_universities_are_listed(tmp_path):
+def test_unread_universities_are_listed(tmp_path, monkeypatch):
     store = campus.Store(tmp_path / "c.db")
     store.save(("CA", "Alberta", "https://www.ualberta.ca/"), campus.scan(Web({}), ("CA", "Alberta", "https://none.ca/"), today=TODAY), TODAY)
+    monkeypatch.setattr(campus, "universities", lambda c=None: [("CA", "Alberta", "https://www.ualberta.ca/")])
     rows = campus.unread(tmp_path / "c.db")
     from gradscout import report
     assert "site%3Aualberta.ca" in report._unread(rows)
