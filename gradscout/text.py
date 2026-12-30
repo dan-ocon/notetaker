@@ -218,7 +218,7 @@ RECRUIT = re.compile(
     rf"tesis (?:de|doctoral)|tesistas?|maestr[ií]a|mag[ií]ster|m[aá]ster|posgrado|postgrado)\b",
     re.I)
 CLOSED = re.compile(
-    r"\bnot (?:currently |presently |actively |typically )?(?:be )?(?:(?:planning|going) to accept|accept\b|eligible|have (?:any )?(?:funded|open|available)|accepting|recruiting|taking|looking|seeking|hiring|able to)|"
+    r"\bnot (?:currently |presently |actively |typically )?(?:be )?(?:(?:planning|going) to accept|accept\b|eligible|(?:currently |presently )?have (?:any )?(?:funded|funding|open|available|space)|accepting|recruiting|taking|looking|seeking|hiring|able to)|"
     r"\bno (?:longer|open|available|current|vacan|new|graduate|phd)\w*[^.]{0,30}(?:position|opening|accepting|vacanc|student)|"
     r"\b(?:position|opening|studentship|vacancy)\w* (?:has|have|is|are) (?:now |been |already )*(?:filled|closed)|\bfilled\b|"
     r"\bno hay (?:plazas|vacantes|convocatorias)|\b(?:plazo|convocatoria|inscripci[oó]n\w*|postulaci[oó]n\w*)[^.]{0,25}"
@@ -230,7 +230,7 @@ NOT_PLACE = re.compile(
     r"already enrolled|estudiantes regulares|career opportunit|job opportunit|professional opportunit|post opportunit|"
     r"undergraduate research (?:assist|opportun)|movilidad|egresad|scholarship opportunit|underrepresented|under-represented|"
     r"students are (?:funded|supported)|visit the following|making a gift|typically do not|funding opportunit|"
-    r"opportunities for (?:current |all |our )?(?:graduate |phd )?students(?: to|:)|(?:excited|happy|pleased|delighted) to welcome|welcome new [^.:]{0,30}students?:|while working as|as a graduate student|scholarships? for|taught|"
+    r"opportunities for (?:current |all |our )?(?:graduate |phd )?students(?: to|:)|(?:excited|happy|pleased|delighted) to welcome|welcome new [^.:]{0,30}students?:|by time of hire|summer fellowship|if you choose this route|while working as|as a graduate student|scholarships? for|taught|"
     r"switzer|internship|honou?r society|study abroad|double degree|dual degree|bachelor'?s?|continuing education|"
     r"teaching (?:opportunit|assistantships? are)|counsel|licenciatura|high school)", re.I)
 # An undated invitation counts only in a lab's own voice, or as a plain heading.

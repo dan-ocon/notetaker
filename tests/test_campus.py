@@ -76,6 +76,8 @@ def test_run_resumes_and_feeds_search(tmp_path, monkeypatch):
     ("We are always looking for qualified Post-Doctoral Research Associates.", None),
     ("Awards up to $600 to support travel opportunities for graduate students.", None),
     ("Admisiones de posgrado", None),
+    ("I currently do not have funding to recruit graduate students.", None),
+    ("I do not currently have funding available to recruit a new PhD student for FA27.", None),
     ("We are not planning to accept new graduate students at this time.", None),
     ("Excited to welcome new Master's student Payton to our lab", None),
     ("If you are looking for a PhD position, see our jobs page.", None),

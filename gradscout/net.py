@@ -81,6 +81,8 @@ class Client:
                     if len(body) > self.max_bytes or time.monotonic() > give_up:  # some servers trickle for ever
                         break
             r._content = body
+        if "utf-8" in kind and not _is_utf8(body):  # old pages mislabelled by their server
+            r.encoding = "cp1252"
         if "charset" not in kind and body:  # requests would assume Latin-1 and garble accents
             r.encoding = "utf-8" if _is_utf8(body) else r.apparent_encoding
         return r
